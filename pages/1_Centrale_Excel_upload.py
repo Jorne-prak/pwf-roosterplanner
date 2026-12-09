@@ -96,7 +96,7 @@ else:
                     selected_rows=result[result.leerling==choice].copy()
                     selected_rows['omschrijving']=selected_rows.apply(lambda r: r['vak']+(' ['+r['groep']+']' if r['groep'] else '')+' ('+r['type']+')',axis=1)
                     grid=selected_rows.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x),observed=True)
-                    st.dataframe(grid.reindex(index=[1,2,3],columns=['Ma','Di','Wo','Do','Vr']).fillna(''),use_container_width=True)
+                    st.dataframe(grid.reindex(index=[1,2,3],columns=['Ma','Di','Wo','Do','Vr']).astype('object').fillna(''),use_container_width=True)
                     st.dataframe(result,use_container_width=True,hide_index=True)
                     st.subheader('Uitgebreide roostercontrole')
                     findings_rooster=audit(result,cleaned)

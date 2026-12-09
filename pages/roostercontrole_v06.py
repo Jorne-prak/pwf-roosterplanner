@@ -17,7 +17,7 @@ def audit(result, data):
     df = result.copy()
     df['blok'] = pd.to_numeric(df['blok'], errors='coerce')
     for col in ['leerling', 'dag', 'vak', 'docent', 'lokaal', 'type', 'groep']:
-        df[col] = df[col].fillna('').astype(str).str.strip()
+        df[col] = df[col].astype('object').fillna('').astype(str).str.strip()
     for (sid, day, block), part in df.groupby(['leerling','dag','blok'], observed=True, dropna=False):
         if len(part) > 1:
             add('Leerling dubbel', sid, day, block, f'{len(part)} boekingen: {", ".join(part.vak)}')

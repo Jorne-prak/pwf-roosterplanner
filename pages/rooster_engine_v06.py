@@ -26,6 +26,24 @@ def generate(data,seconds=20):
     for r in avo.itertuples(index=False):
         if r.lokaal not in rooms:errors.append(f'Onbekend AVO-lokaal {r.lokaal}')
         if r.dag in stage.get(r.leerling,set()):errors.append(f'AVO valt op stage voor {r.leerling}')
+    # Hoofdvak: exactly two consecutive blocks; Horeca also requires a separate HACCP block.
+    head_by_pupil={}
+    for r in pupils.itertuples(index=False):
+        head=str(r.hoofdvak).strip()
+        if not head:continue
+        head_by_pupil[r.leerling]=head
+        if head not in subject_info:
+            errors.append(f'{r.leerling}: onbekend hoofdvak {head}.')
+            continue
+        if subject_info[head][0]!=2:
+            errors.append(f'{r.leerling}: hoofdvak {head} moet precies 2 aaneengesloten blokken duren.')
+        if head in split(r.vakken):
+            errors.append(f'{r.leerling}: hoofdvak staat ook bij gewone vakken.')
+        if head=='Horeca':
+            if 'HACCP' not in subject_info:
+                errors.append('HACCP ontbreekt als vak bij hoofdvak Horeca.')
+            elif subject_info['HACCP'][0]!=1:
+                errors.append('HACCP moet in deze test precies 1 blok duren.')
     if errors:return None,errors
     m=cp_model.CpModel();options=[];reqs={};student_busy={};group_busy={};room_busy={}
     membership={(r.leerling,r.vak):r.praktijkgroep for r in practice.itertuples(index=False)}
@@ -98,7 +116,8 @@ def generate(data,seconds=20):
     for var,sid,subject,day,start,duration,teacher,room in options:
         if solver.Value(var):
             for b in range(start,start+duration):
-                rows.append([sid,day,b,subject,teacher,room,'Flexibel',membership.get((sid,subject),'')])
+                lesson_type='Hoofdvak' if head_by_pupil.get(sid)==subject else ('Verplicht HACCP' if subject=='HACCP' and head_by_pupil.get(sid)=='Horeca' else 'Flexibel')
+                rows.append([sid,day,b,subject,teacher,room,lesson_type,membership.get((sid,subject),'')])
     for r in avo.itertuples(index=False):rows.append([r.leerling,r.dag,int(r.blok),r.vak,r.docent,r.lokaal,'Vast',''])
     for r in fixed.itertuples(index=False):rows.append([r.leerling,r.dag,int(r.blok),r.activiteit,'','','Vast blok',''])
     for r in pupils.itertuples(index=False):

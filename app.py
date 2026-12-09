@@ -4,10 +4,11 @@ from ortools.sat.python import cp_model
 from import_roosters import read_roster, timetable, inspect
 from analyse_roosters import analyseer_rooster, voorgestelde_vaste_lessen
 from vaste_blokken import read_fixed, blocked
+from vaste_avo import read_avo, validate_avo, fixed_rows
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.5 stap 1 | Vaste blokken | Alleen fictieve codes')
+st.caption('Versie 0.5 stap 2 | Vaste AVO met docent en lokaal | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -34,8 +35,11 @@ def examples():
 def tokens(v):
     return [x.strip() for x in str(v).split(',') if x.strip() and x.strip().lower()!='nan']
 
-def solve(students,teachers,subjects,fixed=None):
-    fixed = fixed if fixed is not None else set()
+def solve(students,teachers,subjects,fixed=None,avo=None):
+    fixed = set(fixed) if fixed is not None else set()
+    avo = avo if avo is not None else pd.DataFrame(columns=['leerling','dag','blok','vak','docent','lokaal'])
+    fixed |= {(r.leerling,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
+    occupied_teacher={(r.docent,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
     problems=[]
     subject_info={str(r.vak).strip():(int(r.blokken),int(r.max_groep)) for r in subjects.itertuples(index=False)}
     if any(n<1 or cap<1 or cap>12 for n,cap in subject_info.values()):
@@ -72,7 +76,7 @@ def solve(students,teachers,subjects,fixed=None):
         for slot in slots:
             if slot[:2] in stage or (sid,slot) in fixed: continue
             for teacher,(subjects_t,available) in teacher_info.items():
-                if subject not in subjects_t or slot not in available: continue
+                if subject not in subjects_t or slot not in available or (teacher,slot) in occupied_teacher: continue
                 var=m.NewBoolVar(f'x_{idx}_{slot}_{teacher}')
                 choices[(idx,slot,teacher)]=var;options.append(var)
                 by_student_slot.setdefault((sid,slot),[]).append(var)
@@ -99,10 +103,11 @@ def solve(students,teachers,subjects,fixed=None):
     for (idx,slot,teacher),var in choices.items():
         if solver.Value(var):
             sid,subject,part=requests[idx]
-            rows.append({'leerling':sid,'dag':slot[:2],'blok':int(slot[2:]),'vak':subject,'docent':teacher})
-    return pd.DataFrame(rows).sort_values(['leerling','dag','blok']),[]
+            rows.append({'leerling':sid,'dag':slot[:2],'blok':int(slot[2:]),'vak':subject,'docent':teacher,'lokaal':'','type':'Flexibel'})
+    result=pd.concat([pd.DataFrame(rows,columns=['leerling','dag','blok','vak','docent','lokaal','type']),fixed_rows(avo)],ignore_index=True)
+    return result.sort_values(['leerling','dag','blok']).reset_index(drop=True),[]
 
-st.info('Dit prototype rekent lesblokken in, maar ondersteunt nog geen vaste klasroosters, lokalen, gekoppelde hoofdvakblokken of directe Presentis-import.')
+st.info('Deze stap ondersteunt vaste AVO-groepen inclusief docent en lokaal. Flexibele lessen hebben nog geen lokaalplanning; gekoppelde hoofdvakblokken en Presentis-import volgen later.')
 students0,teachers0,subjects0=examples()
 t1,t2,t3,t4,t5=st.tabs(['Leerlingen','Docenten','Vakken','Proefrooster berekenen','Bestaand rooster importeren'])
 with t1:
@@ -129,9 +134,29 @@ with t4:
         except Exception as exc:
             fixed_valid=False
             st.error(str(exc))
-    if st.button('Bereken proefrooster',type='primary',disabled=not fixed_valid):
+    st.subheader('Stap 2: vaste AVO-lessen met docent en lokaal')
+    st.caption('CSV: leerling;dag;blok;vak;docent;lokaal. Herhaal dezelfde groepsles per deelnemende leerling.')
+    avo_upload=st.file_uploader('Vaste AVO-lessen (optioneel)',type=['csv','xlsx'],key='avo_upload')
+    avo_table=pd.DataFrame(columns=['leerling','dag','blok','vak','docent','lokaal'])
+    avo_valid=True
+    if avo_upload is not None:
         try:
-            result,errors=solve(students,teachers,subjects,fixed_slots)
+            avo_table=read_avo(avo_upload)
+            issues=validate_avo(avo_table,students,teachers,fixed_slots)
+            if issues:
+                avo_valid=False
+                for issue in issues:st.error(issue)
+            else:
+                st.success(f'{len(avo_table)} vaste AVO-plaatsingen voor {avo_table.leerling.nunique()} leerlingen.')
+                st.dataframe(avo_table,use_container_width=True)
+        except Exception as exc:
+            avo_valid=False
+            st.error(f'AVO-invoer ongeldig: {exc}')
+    if fixed_upload is not None and avo_upload is not None:
+        st.caption('Gebruik geen overlappende reserveringen in de twee bestanden.')
+    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid)):
+        try:
+            result,errors=solve(students,teachers,subjects,fixed_slots,avo_table)
             if errors:
                 for err in errors:st.error(err)
             else:

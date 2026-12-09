@@ -2,10 +2,11 @@ import streamlit as st
 import pandas as pd
 from ortools.sat.python import cp_model
 from import_roosters import read_roster, timetable, inspect
+from analyse_roosters import analyseer_rooster, voorgestelde_vaste_lessen
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.3 | Nieuw: referentieroosters importeren | Alleen fictieve codes')
+st.caption('Versie 0.4 | Nieuw: referentieroosters importeren | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -152,6 +153,25 @@ with t5:
                 st.write('Mogelijk te grote praktijkgroepen (>12):',len(over))
                 st.caption('Dit zijn signalen, geen bewezen fouten. Dezelfde docent kan meerdere leerlingen in één groep lesgeven. Capaciteit en vaktype vereisen schoolcontrole.')
                 st.dataframe(groups.head(500),use_container_width=True)
+            st.subheader('Versie 0.4: uitgebreide analyse')
+            groepen, conflicten = analyseer_rooster(ref)
+            st.caption('Groepsidentificatie: dezelfde dag, lesuur, vak, docent en lokaal. Het is een voorstel, geen bevestigde groepsindeling.')
+            praktijk=st.checkbox('Toon alleen mogelijke praktijkgroepen',value=True)
+            toon=groepen[groepen['mogelijk_praktijk']] if praktijk else groepen
+            st.dataframe(toon, use_container_width=True)
+            st.download_button('Download groepsoverzicht',groepen.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_groepen_v04.csv',mime='text/csv')
+            st.subheader('Conflicten per lesuur')
+            if conflicten.empty:
+                st.success('Geen conflicten gedetecteerd in de aangeleverde testgegevens.')
+            else:
+                st.warning(f'{len(conflicten)} mogelijke conflicten gevonden; controleer deze handmatig.')
+                st.dataframe(conflicten,use_container_width=True)
+                st.download_button('Download conflictmeldingen',conflicten.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_conflicten_v04.csv',mime='text/csv')
+            st.subheader('Vaste lessen: voorstellen ter beoordeling')
+            st.caption('De app zet niets automatisch vast. AVO, stage en mentortijd zijn alleen kandidaten; ook andere lessen kunnen vast zijn.')
+            voorstellen=voorgestelde_vaste_lessen(groepen)
+            st.dataframe(voorstellen,use_container_width=True)
+            st.download_button('Download voorstellen vaste lessen',voorstellen.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_vaste_lessen_voorstellen_v04.csv',mime='text/csv')
             st.download_button('Download ingelezen lesregels (controle-CSV)',ref.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_gecontroleerde_lesregels.csv',mime='text/csv')
             st.info('Dit is een alleen-lezen referentierooster. Het wijzigt de automatische roosterberekening niet en is geen Presentis-importexport.')
         except Exception as exc:

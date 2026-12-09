@@ -1,15 +1,14 @@
-# PWF Roosterplanner 0.3 - import van referentieroosters
-
-## Installatie via browser
-Upload/vervang in de bestaande GitHub-repository `app.py`, `import_roosters.py`, `requirements.txt`, `README.md`. Streamlit Community Cloud herstart na een commit.
+# PWF Roosterplanner 0.4
 
 ## Nieuw
-Tab **Bestaand rooster importeren** leest CSV (`;` of `,`) of XLSX met kolommen `leerling;klas;dag;lesuur;vak;start;einde;lokaal;docent`.
-Kies een leerling, docent of klas voor een zes-lesurenweekrooster, plus voorlopige controles en groepsoverzicht.
-De bestaande OR-Tools-proefberekening blijft beschikbaar.
+- Import van bestaande CSV/XLSX-referentieroosters (zoals 0.3).
+- Voorlopige herkenning van praktijkgroepen, inclusief leerlingen per groep en signalering bij >12 leerlingen.
+- Conflicten op leerling, docent en lokaal per lesuur. Leerlingen die samen één les volgen zijn geen conflict.
+- Voorstellen voor vaste lessen, **niet automatisch vastgezet**. Roostermaker moet beslissen.
+- Downloadbare analyse-CSV's.
 
-## Privacy
-Alleen fictieve codes (zoals Leerling001 en Docent001). Gebruik de publieke app niet voor echte leerlinggegevens. Ook gepseudonimiseerde gegevens kunnen indirect herleidbaar zijn. Laat de ICT/privacyfunctionaris beoordelen of verwerking in Streamlit Community Cloud is toegestaan.
+## Bijwerken via GitHub (browser)
+Vervang `app.py`, `import_roosters.py`, `requirements.txt` en `README.md` en voeg `analyse_roosters.py` toe. De Streamlit-app herstart doorgaans automatisch. De bestaande OR-Tools-proefberekening blijft beschikbaar.
 
-## Beperkingen
-De import is alleen-lezen en heeft geen koppeling met de optimalisatie. Geen gevalideerde Presentis-CSV-export. Groepstoewijzing is een hypothese op basis van gelijke vak/docent/lokaal/tijd. Eén week is onvoldoende om alle vaste roosterregels te bevestigen.
+## Veiligheid
+Test uitsluitend met fictieve gegevens. Niet met echte of herleidbare leerlinggegevens in een publieke Streamlit-app. Geen gevalideerde Presentis-importexport. De analyse wijzigt de automatische berekening niet. Controleer de uitkomsten met de roostermaker.

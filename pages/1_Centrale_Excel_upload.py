@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controle_gegevens import check
 from rooster_engine_v06 import generate
 from roostercontrole_v06 import audit
+from prestaties_v07 import timed_generate, metrics
 
 SHEETS = {
     'Leerlingen': ['leerling', 'leerjaar', 'stage', 'vakken', 'hoofdvak'],
@@ -21,7 +22,7 @@ SHEETS = {
     'Lokalen': ['lokaal', 'type'],
 }
 
-st.title('PWF Roosterplanner 0.6 | Centrale Excel-upload')
+st.title('PWF Roosterplanner 0.7 | Centrale Excel en prestaties')
 st.caption('Stap 4: één Excel-bestand controleren en een proefrooster berekenen met OR-Tools.')
 st.warning('Gebruik uitsluitend fictieve testcodes. Upload geen echte of herleidbare leerlinggegevens in deze testomgeving.')
 
@@ -83,7 +84,8 @@ else:
                 st.caption('De berekening gebruikt alle acht tabbladen. Resultaat is een proefrooster, geen Presentis-import.')
                 if st.button('Genereer proefrooster uit Excel',type='primary'):
                     with st.spinner('Rooster berekenen...'):
-                        result, problems=generate(cleaned)
+                        result, problems, elapsed=timed_generate(generate, cleaned)
+                    st.session_state['pwf_v07_elapsed']=elapsed
                     if problems:
                         st.session_state.pop('pwf_v06_result',None)
                         for problem in problems:st.error(problem)
@@ -98,6 +100,13 @@ else:
                     grid=selected_rows.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x),observed=True)
                     st.dataframe(grid.reindex(index=[1,2,3],columns=['Ma','Di','Wo','Do','Vr']).astype('object').fillna(''),use_container_width=True)
                     st.dataframe(result,use_container_width=True,hide_index=True)
+                    st.subheader('Prestatiedashboard | stap 1')
+                    stats=metrics(result,cleaned,st.session_state.get('pwf_v07_elapsed',0.0))
+                    c1,c2,c3=st.columns(3)
+                    c1.metric('Berekeningstijd',f"{stats['Berekeningstijd (s)']:.2f} s")
+                    c2.metric('Leerlingen ingeroosterd',f"{stats['Leerlingen in rooster']} / {stats['Leerlingen in invoer']}")
+                    c3.metric('Praktijkgroepen',stats['Praktijkgroepen gepland'])
+                    st.caption('De tijd is gemeten binnen deze Streamlit-sessie. Dit is nog geen prestatietest met herhaalde metingen.')
                     st.subheader('Uitgebreide roostercontrole')
                     findings_rooster=audit(result,cleaned)
                     if findings_rooster.empty:

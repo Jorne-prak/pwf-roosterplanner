@@ -165,22 +165,27 @@ with t4:
         st.success(f'{len(overview)} fictieve leerling-stagedagen: {len(overview)*3} stageblokken.')
         st.dataframe(overview,use_container_width=True)
     if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and not stage_errors)):
+        st.session_state.pop('proefrooster_resultaat_v05',None)
         try:
             result,errors=solve(students,teachers,subjects,fixed_slots,avo_table)
             if errors:
                 for err in errors:st.error(err)
             else:
+                st.session_state['proefrooster_resultaat_v05']=result
                 st.success('Proefrooster berekend. Controleer de uitkomst altijd handmatig.')
-                st.dataframe(result,use_container_width=True)
-                st.caption('Stage is zichtbaar als drie blokken per stagedag. AVO staat als Vast; overige lessen als Flexibel.')
-                sid=st.selectbox('Bekijk weekrooster van leerling',sorted(result.leerling.unique()),key='stage_student')
-                week=result[result.leerling==sid].copy()
-                week['omschrijving']=week['vak']+' ('+week['type']+')'
-                view=week.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x))
-                st.dataframe(view.reindex(index=[1,2,3],columns=DAYS).fillna(''),use_container_width=True)
-                st.download_button('Download rooster (CSV)',result.to_csv(index=False).encode('utf-8-sig'),'proefrooster.csv','text/csv')
         except Exception as exc:
             st.error(f'Controleer de invoer: {exc}')
+
+    if "proefrooster_resultaat_v05" in st.session_state:
+        result=st.session_state["proefrooster_resultaat_v05"]
+        st.dataframe(result,use_container_width=True)
+        st.caption('Stage is zichtbaar als drie blokken per stagedag. AVO staat als Vast; overige lessen als Flexibel.')
+        sid=st.selectbox('Bekijk weekrooster van leerling',sorted(result.leerling.unique()),key='stage_student')
+        week=result[result.leerling==sid].copy()
+        week['omschrijving']=week['vak']+' ('+week['type']+')'
+        view=week.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x))
+        st.dataframe(view.reindex(index=[1,2,3],columns=DAYS).fillna(''),use_container_width=True)
+        st.download_button('Download rooster (CSV)',result.to_csv(index=False).encode('utf-8-sig'),'proefrooster.csv','text/csv')
 
 with t5:
     st.subheader('Bestaande Presentis-roosters bekijken')

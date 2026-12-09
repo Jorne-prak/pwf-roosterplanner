@@ -7,10 +7,11 @@ from vaste_blokken import read_fixed, blocked
 from vaste_avo import read_avo, validate_avo, fixed_rows
 from stage_rooster import stage_issues, stage_rows, stage_overview
 from groepsstage import read_groups, apply_groups, mark_group_stage
+from praktijkgroepen import read_practice, validate_practice, annotate_groups
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.5 stap 4 | Groepsstage klas 3 | Alleen fictieve codes')
+st.caption('Versie 0.5 stap 5 | Praktijkgroepen | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -38,12 +39,14 @@ def examples():
 def tokens(v):
     return [x.strip() for x in str(v).split(',') if x.strip() and x.strip().lower()!='nan']
 
-def solve(students,teachers,subjects,fixed=None,avo=None):
+def solve(students,teachers,subjects,fixed=None,avo=None,practice=None):
     fixed = set(fixed) if fixed is not None else set()
     avo = avo if avo is not None else pd.DataFrame(columns=['leerling','dag','blok','vak','docent','lokaal'])
     fixed |= {(r.leerling,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
     occupied_teacher={(r.docent,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
-    problems=stage_issues(students)
+    practice = practice if practice is not None else pd.DataFrame(columns=['leerling','vak','praktijkgroep'])
+    problems=validate_practice(practice,students,subjects) if not practice.empty else []
+    problems += stage_issues(students)
     subject_info={str(r.vak).strip():(int(r.blokken),int(r.max_groep)) for r in subjects.itertuples(index=False)}
     if any(n<1 or cap<1 or cap>12 for n,cap in subject_info.values()):
         return None,['Vakken moeten minimaal 1 blok hebben en een maximale groepsgrootte van 1 t/m 12.']
@@ -88,6 +91,17 @@ def solve(students,teachers,subjects,fixed=None,avo=None):
         if not options: problems.append(f'{sid}: geen beschikbaar lesmoment/docent voor {subject}.')
         else: m.Add(sum(options)==1)
     if problems: return None,problems
+    # Every member of an explicitly defined group must share the same teacher and slot.
+    for (subject,group),part in practice.groupby(['vak','praktijkgroep']):
+        members=list(part.leerling)
+        if len(members)<2:continue
+        candidates=sorted({(slot,teacher) for (idx,slot,teacher) in choices if requests[idx][0] in members and requests[idx][1]==subject})
+        for slot,teacher in candidates:
+            vars_for=[]
+            for sid in members:
+                matches=[v for (idx,s,t),v in choices.items() if s==slot and t==teacher and requests[idx][0]==sid and requests[idx][1]==subject]
+                vars_for.append(sum(matches) if matches else 0)
+            for v in vars_for[1:]:m.Add(vars_for[0]==v)
     for values in by_student_slot.values():m.Add(sum(values)<=1)
     # A teacher can run one subject/group per slot. Different students may join the same group.
     group_active={}
@@ -191,14 +205,32 @@ with t4:
         overview=stage_overview(group_students)
         st.success(f'{len(overview)} fictieve leerling-stagedagen: {len(overview)*3} stageblokken.')
         st.dataframe(overview,use_container_width=True)
-    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and group_valid and not stage_errors)):
+    st.subheader('Stap 5: gezamenlijke praktijkgroepen (klas 3, 4 en 5)')
+    st.caption('CSV: leerling;vak;praktijkgroep. Leden van dezelfde groep krijgen hetzelfde vak, op hetzelfde moment, bij dezelfde docent.')
+    practice_upload=st.file_uploader('Praktijkgroepen (optioneel)',type=['csv','xlsx'],key='practice_upload')
+    practice_table=pd.DataFrame(columns=['leerling','vak','praktijkgroep'])
+    practice_valid=True
+    if practice_upload is not None:
+        try:
+            practice_table=read_practice(practice_upload)
+            problems_practice=validate_practice(practice_table,group_students,subjects)
+            if problems_practice:
+                practice_valid=False
+                for msg in problems_practice:st.error(msg)
+            else:
+                st.success(f'{practice_table.praktijkgroep.nunique()} praktijkgroep(en) ingelezen.')
+                st.dataframe(practice_table,use_container_width=True)
+        except Exception as exc:
+            practice_valid=False
+            st.error(f'Praktijkgroepen ongeldig: {exc}')
+    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and group_valid and practice_valid and not stage_errors)):
         st.session_state.pop('proefrooster_resultaat_v05',None)
         try:
-            result,errors=solve(group_students,teachers,subjects,fixed_slots,avo_table)
+            result,errors=solve(group_students,teachers,subjects,fixed_slots,avo_table,practice_table)
             if errors:
                 for err in errors:st.error(err)
             else:
-                st.session_state['proefrooster_resultaat_v05']=mark_group_stage(result,group_students)
+                st.session_state['proefrooster_resultaat_v05']=annotate_groups(mark_group_stage(result,group_students),practice_table)
                 st.success('Proefrooster berekend. Controleer de uitkomst altijd handmatig.')
         except Exception as exc:
             st.error(f'Controleer de invoer: {exc}')
@@ -206,10 +238,17 @@ with t4:
     if "proefrooster_resultaat_v05" in st.session_state:
         result=st.session_state["proefrooster_resultaat_v05"]
         st.dataframe(result,use_container_width=True)
+        if 'praktijkgroep' in result.columns:
+            st.subheader('Geplande praktijkgroepen')
+            pgroup=result[result.praktijkgroep.ne('')]
+            if not pgroup.empty:
+                summary=pgroup.groupby(['praktijkgroep','vak','dag','blok','docent'],as_index=False).agg(aantal_leerlingen=('leerling','nunique'),leerlingen=('leerling',lambda s:', '.join(sorted(set(s)))))
+                st.dataframe(summary,use_container_width=True)
+                st.download_button('Download praktijkgroepen',summary.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_praktijkgroepen_v05.csv',mime='text/csv')
         st.caption('Stage is zichtbaar als drie blokken per stagedag. Groepsstage heeft een stagegroepcode; AVO staat als Vast.')
         sid=st.selectbox('Bekijk weekrooster van leerling',sorted(result.leerling.unique()),key='stage_student')
         week=result[result.leerling==sid].copy()
-        week['omschrijving']=week.apply(lambda r:('Stage '+str(r['stagegroep']) if r['type']=='Stage' and r.get('stagegroep','') else r['vak'])+' ('+r['type']+')',axis=1)
+        week['omschrijving']=week.apply(lambda r:('Stage '+str(r['stagegroep']) if r['type']=='Stage' and r.get('stagegroep','') else r['vak']+(' ['+r['praktijkgroep']+']' if r.get('praktijkgroep','') else ''))+' ('+r['type']+')',axis=1)
         view=week.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x))
         st.dataframe(view.reindex(index=[1,2,3],columns=DAYS).fillna(''),use_container_width=True)
         st.download_button('Download rooster (CSV)',result.to_csv(index=False).encode('utf-8-sig'),'proefrooster.csv','text/csv')

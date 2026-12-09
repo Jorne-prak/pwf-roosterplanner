@@ -1,19 +1,18 @@
-# PWF Roosterplanner 0.5 - stap 4: groepsstage klas 3
+# PWF Roosterplanner 0.5 - stap 5: praktijkgroepen
 
 ## Nieuw
-- Optionele CSV/XLSX met `leerling;stagegroep;stagedagen`.
-- Alle klas-3-leerlingen krijgen exact een stagegroep, met twee identieke stagedagen per groep.
-- De groepsdagen vervangen voor die berekening de individuele stagedagen van klas 3. Klas 4 en 5 blijven ongewijzigd.
-- Iedere stagedag bezet drie lesblokken; de stagegroep verschijnt in het leerlingweekrooster en de export.
-- Ongeldige indelingen, conflicterende dagen en overlap met vaste AVO/reserveringen worden afgewezen.
-- De roosterweergave blijft behouden bij het wisselen van leerling.
+- Import van fictieve praktijkgroepindeling via CSV/XLSX (`leerling;vak;praktijkgroep`).
+- Leerlingen uit klas 3, 4 en 5 kunnen dezelfde groep volgen.
+- Groepsleden worden op **hetzelfde blok en bij dezelfde docent** ingeroosterd; anders meldt de planner dat geen passend rooster bestaat.
+- Capaciteitscontrole maximaal 12 en eventuele lagere vaklimiet.
+- Praktijkgroepcode zichtbaar in leerlingrooster en downloadbaar groepsoverzicht.
+- Vaste AVO, groepsstage, individuele stage en vorige functies blijven bestaan.
 
 ## Test via Streamlit
-1. Upload de Python- en configuratiebestanden naar GitHub; nieuw is `groepsstage.py`.
-2. In **Proefrooster berekenen** laat je vaste-blokken- en AVO-upload leeg.
-3. Upload **PWF_groepsstage_test.csv** bij **Groepsstage-indeling** (niet op GitHub).
-4. Klik op **Bereken proefrooster**.
-5. TEST01 en TEST04 hebben woensdag en donderdag elk drie blokken **Stage GS-A**. TEST02 en TEST03 behouden hun individuele stage.
+1. Upload alle Python-bestanden en README/requirements naar GitHub. Nieuw: `praktijkgroepen.py`.
+2. Open **Proefrooster berekenen**. Laat de andere optionele CSV-uploads leeg.
+3. Upload `PWF_praktijkgroepen_test.csv` bij Praktijkgroepen (alleen in Streamlit).
+4. Klik **Bereken proefrooster**. Controleer dat TEST01 (klas 3) en TEST02 (klas 4) in PG-T1 samen Techniek volgen, op dezelfde dag/blok en bij dezelfde docent.
 
-## Beperkingen
-Groepsstage reserveert leerlingblokken, maar geen stagebegeleider, locatie of vervoer. Een groep is een fictieve testgroep. Er is nog geen Presentis-importexport. Alleen fictieve gegevens gebruiken.
+## Grenzen
+Deze stap ondersteunt expliciet gekoppelde groepen voor vakken van **een blok**. Hoofdvakken van twee aaneengesloten blokken, lokaalplanning van flexibele lessen en gevalideerde Presentis-export volgen later. Test uitsluitend met fictieve gegevens. De planner kan een onhaalbare groep afwijzen.

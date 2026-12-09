@@ -1,18 +1,19 @@
-# PWF Roosterplanner 0.5 - stap 3: stageblokken
+# PWF Roosterplanner 0.5 - stap 4: groepsstage klas 3
 
-De bestaande 0.5-stap-2-functies blijven beschikbaar. Nieuw: stagedagen uit de kolom `stage` van de fictieve leerlinggegevens worden **zichtbaar** als blok 1, 2 en 3 in het berekende rooster. De solver blokkeerde stagedagen al; nu worden ze ook in het rooster getoond.
+## Nieuw
+- Optionele CSV/XLSX met `leerling;stagegroep;stagedagen`.
+- Alle klas-3-leerlingen krijgen exact een stagegroep, met twee identieke stagedagen per groep.
+- De groepsdagen vervangen voor die berekening de individuele stagedagen van klas 3. Klas 4 en 5 blijven ongewijzigd.
+- Iedere stagedag bezet drie lesblokken; de stagegroep verschijnt in het leerlingweekrooster en de export.
+- Ongeldige indelingen, conflicterende dagen en overlap met vaste AVO/reserveringen worden afgewezen.
+- De roosterweergave blijft behouden bij het wisselen van leerling.
 
-## Test via browser
-1. Upload alle Python-bestanden en `requirements.txt`/`README.md` naar de bestaande GitHub-repository. `stage_rooster.py` is nieuw.
-2. Open Streamlit en ga naar **Proefrooster berekenen**. Laat de optionele uploads leeg voor de eerste test.
-3. Controleer de stageoverzichtmelding en klik **Bereken proefrooster**.
-4. Selecteer TEST01, TEST02 en TEST03 bij **Bekijk weekrooster van leerling**.
-5. Verwacht: TEST01 maandag/dinsdag stage; TEST02 maandag/dinsdag/woensdag; TEST03 maandag t/m donderdag. Elk van die dagen heeft drie stageblokken.
+## Test via Streamlit
+1. Upload de Python- en configuratiebestanden naar GitHub; nieuw is `groepsstage.py`.
+2. In **Proefrooster berekenen** laat je vaste-blokken- en AVO-upload leeg.
+3. Upload **PWF_groepsstage_test.csv** bij **Groepsstage-indeling** (niet op GitHub).
+4. Klik op **Bereken proefrooster**.
+5. TEST01 en TEST04 hebben woensdag en donderdag elk drie blokken **Stage GS-A**. TEST02 en TEST03 behouden hun individuele stage.
 
-## Controles
-- Klas 3: precies twee stagedagen; klas 4/5: drie of vier stagedagen.
-- Dubbele of onbekende stagedagen worden afgewezen.
-- Vaste AVO-les op stagedag wordt afgewezen via de bestaande AVO-validatie.
-
-## Grenzen
-Stage wordt op leerlingniveau weergegeven. Groepsstage, stagebegeleider en stageplek worden nog niet afzonderlijk gepland. De hoofdvakblokken en flexibele lokalen vereisen nog verdere ontwikkeling. CSV is geen gevalideerde Presentis-import. Gebruik uitsluitend fictieve gegevens.
+## Beperkingen
+Groepsstage reserveert leerlingblokken, maar geen stagebegeleider, locatie of vervoer. Een groep is een fictieve testgroep. Er is nog geen Presentis-importexport. Alleen fictieve gegevens gebruiken.

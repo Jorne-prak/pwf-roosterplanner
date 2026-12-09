@@ -6,10 +6,11 @@ from analyse_roosters import analyseer_rooster, voorgestelde_vaste_lessen
 from vaste_blokken import read_fixed, blocked
 from vaste_avo import read_avo, validate_avo, fixed_rows
 from stage_rooster import stage_issues, stage_rows, stage_overview
+from groepsstage import read_groups, apply_groups, mark_group_stage
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.5 stap 3 | Stageblokken zichtbaar | Alleen fictieve codes')
+st.caption('Versie 0.5 stap 4 | Groepsstage klas 3 | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -17,6 +18,7 @@ BLOCKS=[1,2,3]
 def examples():
     students=pd.DataFrame([
         {'leerling':'TEST01','leerjaar':3,'stage':'Ma,Di','vakken':'Techniek,Groen','hoofdvak':''},
+        {'leerling':'TEST04','leerjaar':3,'stage':'Ma,Di','vakken':'','hoofdvak':''},
         {'leerling':'TEST02','leerjaar':4,'stage':'Ma,Di,Wo','vakken':'Techniek','hoofdvak':'Horeca'},
         {'leerling':'TEST03','leerjaar':5,'stage':'Ma,Di,Wo,Do','vakken':'Groen','hoofdvak':''},
     ])
@@ -157,21 +159,46 @@ with t4:
         st.caption('Gebruik geen overlappende reserveringen in de twee bestanden.')
     st.subheader('Stap 3: stageblokken')
     st.caption('Stage komt uit de kolom stage bij Leerlingen. Iedere stagedag blokkeert blok 1, 2 en 3.')
-    stage_errors=stage_issues(students)
+    st.subheader('Stap 4: groepsstage klas 3')
+    st.caption('Upload optioneel CSV met leerling;stagegroep;stagedagen. Alle klas-3-leerlingen moeten zijn ingedeeld. De groepsdagen vervangen hun individuele stagedagen in deze berekening.')
+    group_upload=st.file_uploader('Groepsstage-indeling (optioneel)',type=['csv','xlsx'],key='group_stage_upload')
+    group_valid=True
+    group_students=students.copy()
+    if group_upload is not None:
+        try:
+            group_table=read_groups(group_upload)
+            group_students=apply_groups(students,group_table)
+            st.success(f'{group_table.stagegroep.nunique()} stagegroep(en), {len(group_table)} klas-3-leerlingen ingedeeld.')
+            st.dataframe(group_table,use_container_width=True)
+        except Exception as exc:
+            group_valid=False
+            st.error(f'Groepsstage ongeldig: {exc}')
+    if group_valid and avo_upload is not None:
+        effective_avo_issues=validate_avo(avo_table,group_students,teachers,fixed_slots)
+        if effective_avo_issues:
+            group_valid=False
+            for msg in effective_avo_issues:st.error(msg)
+    if group_valid and fixed_upload is not None:
+        try:
+            blocked(fixed_table,group_students)
+        except Exception as exc:
+            group_valid=False
+            st.error(f'Vast blok botst met groepsstage: {exc}')
+    stage_errors=stage_issues(group_students)
     if stage_errors:
         for msg in stage_errors:st.error(msg)
     else:
-        overview=stage_overview(students)
+        overview=stage_overview(group_students)
         st.success(f'{len(overview)} fictieve leerling-stagedagen: {len(overview)*3} stageblokken.')
         st.dataframe(overview,use_container_width=True)
-    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and not stage_errors)):
+    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and group_valid and not stage_errors)):
         st.session_state.pop('proefrooster_resultaat_v05',None)
         try:
-            result,errors=solve(students,teachers,subjects,fixed_slots,avo_table)
+            result,errors=solve(group_students,teachers,subjects,fixed_slots,avo_table)
             if errors:
                 for err in errors:st.error(err)
             else:
-                st.session_state['proefrooster_resultaat_v05']=result
+                st.session_state['proefrooster_resultaat_v05']=mark_group_stage(result,group_students)
                 st.success('Proefrooster berekend. Controleer de uitkomst altijd handmatig.')
         except Exception as exc:
             st.error(f'Controleer de invoer: {exc}')
@@ -179,10 +206,10 @@ with t4:
     if "proefrooster_resultaat_v05" in st.session_state:
         result=st.session_state["proefrooster_resultaat_v05"]
         st.dataframe(result,use_container_width=True)
-        st.caption('Stage is zichtbaar als drie blokken per stagedag. AVO staat als Vast; overige lessen als Flexibel.')
+        st.caption('Stage is zichtbaar als drie blokken per stagedag. Groepsstage heeft een stagegroepcode; AVO staat als Vast.')
         sid=st.selectbox('Bekijk weekrooster van leerling',sorted(result.leerling.unique()),key='stage_student')
         week=result[result.leerling==sid].copy()
-        week['omschrijving']=week['vak']+' ('+week['type']+')'
+        week['omschrijving']=week.apply(lambda r:('Stage '+str(r['stagegroep']) if r['type']=='Stage' and r.get('stagegroep','') else r['vak'])+' ('+r['type']+')',axis=1)
         view=week.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x))
         st.dataframe(view.reindex(index=[1,2,3],columns=DAYS).fillna(''),use_container_width=True)
         st.download_button('Download rooster (CSV)',result.to_csv(index=False).encode('utf-8-sig'),'proefrooster.csv','text/csv')

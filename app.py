@@ -5,10 +5,11 @@ from import_roosters import read_roster, timetable, inspect
 from analyse_roosters import analyseer_rooster, voorgestelde_vaste_lessen
 from vaste_blokken import read_fixed, blocked
 from vaste_avo import read_avo, validate_avo, fixed_rows
+from stage_rooster import stage_issues, stage_rows, stage_overview
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.5 stap 2 | Vaste AVO met docent en lokaal | Alleen fictieve codes')
+st.caption('Versie 0.5 stap 3 | Stageblokken zichtbaar | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -40,7 +41,7 @@ def solve(students,teachers,subjects,fixed=None,avo=None):
     avo = avo if avo is not None else pd.DataFrame(columns=['leerling','dag','blok','vak','docent','lokaal'])
     fixed |= {(r.leerling,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
     occupied_teacher={(r.docent,f"{r.dag}{r.blok}") for r in avo.itertuples(index=False)}
-    problems=[]
+    problems=stage_issues(students)
     subject_info={str(r.vak).strip():(int(r.blokken),int(r.max_groep)) for r in subjects.itertuples(index=False)}
     if any(n<1 or cap<1 or cap>12 for n,cap in subject_info.values()):
         return None,['Vakken moeten minimaal 1 blok hebben en een maximale groepsgrootte van 1 t/m 12.']
@@ -104,7 +105,7 @@ def solve(students,teachers,subjects,fixed=None,avo=None):
         if solver.Value(var):
             sid,subject,part=requests[idx]
             rows.append({'leerling':sid,'dag':slot[:2],'blok':int(slot[2:]),'vak':subject,'docent':teacher,'lokaal':'','type':'Flexibel'})
-    result=pd.concat([pd.DataFrame(rows,columns=['leerling','dag','blok','vak','docent','lokaal','type']),fixed_rows(avo)],ignore_index=True)
+    result=pd.concat([pd.DataFrame(rows,columns=['leerling','dag','blok','vak','docent','lokaal','type']),fixed_rows(avo),stage_rows(students)],ignore_index=True)
     return result.sort_values(['leerling','dag','blok']).reset_index(drop=True),[]
 
 st.info('Deze stap ondersteunt vaste AVO-groepen inclusief docent en lokaal. Flexibele lessen hebben nog geen lokaalplanning; gekoppelde hoofdvakblokken en Presentis-import volgen later.')
@@ -154,7 +155,16 @@ with t4:
             st.error(f'AVO-invoer ongeldig: {exc}')
     if fixed_upload is not None and avo_upload is not None:
         st.caption('Gebruik geen overlappende reserveringen in de twee bestanden.')
-    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid)):
+    st.subheader('Stap 3: stageblokken')
+    st.caption('Stage komt uit de kolom stage bij Leerlingen. Iedere stagedag blokkeert blok 1, 2 en 3.')
+    stage_errors=stage_issues(students)
+    if stage_errors:
+        for msg in stage_errors:st.error(msg)
+    else:
+        overview=stage_overview(students)
+        st.success(f'{len(overview)} fictieve leerling-stagedagen: {len(overview)*3} stageblokken.')
+        st.dataframe(overview,use_container_width=True)
+    if st.button('Bereken proefrooster',type='primary',disabled=not (fixed_valid and avo_valid and not stage_errors)):
         try:
             result,errors=solve(students,teachers,subjects,fixed_slots,avo_table)
             if errors:
@@ -162,6 +172,12 @@ with t4:
             else:
                 st.success('Proefrooster berekend. Controleer de uitkomst altijd handmatig.')
                 st.dataframe(result,use_container_width=True)
+                st.caption('Stage is zichtbaar als drie blokken per stagedag. AVO staat als Vast; overige lessen als Flexibel.')
+                sid=st.selectbox('Bekijk weekrooster van leerling',sorted(result.leerling.unique()),key='stage_student')
+                week=result[result.leerling==sid].copy()
+                week['omschrijving']=week['vak']+' ('+week['type']+')'
+                view=week.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x))
+                st.dataframe(view.reindex(index=[1,2,3],columns=DAYS).fillna(''),use_container_width=True)
                 st.download_button('Download rooster (CSV)',result.to_csv(index=False).encode('utf-8-sig'),'proefrooster.csv','text/csv')
         except Exception as exc:
             st.error(f'Controleer de invoer: {exc}')

@@ -3,10 +3,11 @@ import pandas as pd
 from ortools.sat.python import cp_model
 from import_roosters import read_roster, timetable, inspect
 from analyse_roosters import analyseer_rooster, voorgestelde_vaste_lessen
+from vaste_blokken import read_fixed, blocked
 
 st.set_page_config(page_title='PWF Roosterplanner', layout='wide')
 st.title('PWF Roosterplanner')
-st.caption('Versie 0.4 | Nieuw: referentieroosters importeren | Alleen fictieve codes')
+st.caption('Versie 0.5 stap 1 | Vaste blokken | Alleen fictieve codes')
 DAYS=['Ma','Di','Wo','Do','Vr']
 BLOCKS=[1,2,3]
 
@@ -33,7 +34,8 @@ def examples():
 def tokens(v):
     return [x.strip() for x in str(v).split(',') if x.strip() and x.strip().lower()!='nan']
 
-def solve(students,teachers,subjects):
+def solve(students,teachers,subjects,fixed=None):
+    fixed = fixed if fixed is not None else set()
     problems=[]
     subject_info={str(r.vak).strip():(int(r.blokken),int(r.max_groep)) for r in subjects.itertuples(index=False)}
     if any(n<1 or cap<1 or cap>12 for n,cap in subject_info.values()):
@@ -68,7 +70,7 @@ def solve(students,teachers,subjects):
         stage=set(tokens(students.loc[students.leerling==sid,'stage'].iloc[0]))
         options=[]
         for slot in slots:
-            if slot[:2] in stage: continue
+            if slot[:2] in stage or (sid,slot) in fixed: continue
             for teacher,(subjects_t,available) in teacher_info.items():
                 if subject not in subjects_t or slot not in available: continue
                 var=m.NewBoolVar(f'x_{idx}_{slot}_{teacher}')
@@ -113,9 +115,23 @@ with t3:
     st.write('Maximaal 12 leerlingen per praktijkgroep.')
     subjects=st.data_editor(subjects0,num_rows='dynamic',use_container_width=True,key='subjects')
 with t4:
-    if st.button('Bereken proefrooster',type='primary'):
+    st.subheader('Versie 0.5 - stap 1: vaste leerlingblokken')
+    st.caption('Optionele fictieve CSV: leerling;dag;blok;activiteit. Reservering blokkeert alleen leerling.')
+    fixed_upload=st.file_uploader('Vaste blokken',type=['csv','xlsx'],key='fixed_upload')
+    fixed_slots=set()
+    fixed_valid=True
+    if fixed_upload is not None:
         try:
-            result,errors=solve(students,teachers,subjects)
+            fixed_table=read_fixed(fixed_upload)
+            fixed_slots=blocked(fixed_table,st.session_state.students)
+            st.success(f'{len(fixed_slots)} blokken gereserveerd.')
+            st.dataframe(fixed_table,use_container_width=True)
+        except Exception as exc:
+            fixed_valid=False
+            st.error(str(exc))
+    if st.button('Bereken proefrooster',type='primary',disabled=not fixed_valid):
+        try:
+            result,errors=solve(students,teachers,subjects,fixed_slots)
             if errors:
                 for err in errors:st.error(err)
             else:

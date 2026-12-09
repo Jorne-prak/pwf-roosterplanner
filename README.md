@@ -1,14 +1,21 @@
-# PWF Roosterplanner 0.4
+# PWF Roosterplanner 0.1
 
-## Nieuw
-- Import van bestaande CSV/XLSX-referentieroosters (zoals 0.3).
-- Voorlopige herkenning van praktijkgroepen, inclusief leerlingen per groep en signalering bij >12 leerlingen.
-- Conflicten op leerling, docent en lokaal per lesuur. Leerlingen die samen één les volgen zijn geen conflict.
-- Voorstellen voor vaste lessen, **niet automatisch vastgezet**. Roostermaker moet beslissen.
-- Downloadbare analyse-CSV's.
+Een lokaal te draaien webapp-prototype met neutrale vormgeving.
 
-## Bijwerken via GitHub (browser)
-Vervang `app.py`, `import_roosters.py`, `requirements.txt` en `README.md` en voeg `analyse_roosters.py` toe. De Streamlit-app herstart doorgaans automatisch. De bestaande OR-Tools-proefberekening blijft beschikbaar.
+## Starten (door ICT of op een ontwikkelcomputer)
 
-## Veiligheid
-Test uitsluitend met fictieve gegevens. Niet met echte of herleidbare leerlinggegevens in een publieke Streamlit-app. Geen gevalideerde Presentis-importexport. De analyse wijzigt de automatische berekening niet. Controleer de uitkomsten met de roostermaker.
+1. Installeer Python 3.11 of 3.12.
+2. Open een terminal in deze map.
+3. Voer uit: `python -m pip install -r requirements.txt`
+4. Voer uit: `python -m streamlit run app.py`
+5. Open de lokale URL die Streamlit toont.
+
+## Belangrijke beperkingen
+
+- Dit is een experimenteel prototype, geen productierijpe roosterapplicatie.
+- Alleen fictieve testcodes gebruiken; niet online publiceren zonder beveiligingsreview.
+- Het model roostert losse lesblokken en staat toe dat meerdere leerlingen dezelfde lesgroep bijwonen.
+- Hoofdvak Horeca voegt HACCP toe, met voorlopig 1 lesblok voor HACCP.
+- Het model verwerkt nog geen vaste AVO-lessen, klas 1/2, lokalen, harde lesvolgordes, bestaande lessen, of import naar Presentis.
+- CSV-export is **geen** gevalideerd Presentis-importformaat.
+- Controleer ieder resultaat handmatig.

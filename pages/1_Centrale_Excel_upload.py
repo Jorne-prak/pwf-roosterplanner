@@ -3,6 +3,9 @@ import io
 import re
 import pandas as pd
 import streamlit as st
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controle_gegevens import check
 
 SHEETS = {

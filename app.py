@@ -123,7 +123,7 @@ with t4:
     if fixed_upload is not None:
         try:
             fixed_table=read_fixed(fixed_upload)
-            fixed_slots=blocked(fixed_table,st.session_state.students)
+            fixed_slots=blocked(fixed_table,students)
             st.success(f'{len(fixed_slots)} blokken gereserveerd.')
             st.dataframe(fixed_table,use_container_width=True)
         except Exception as exc:

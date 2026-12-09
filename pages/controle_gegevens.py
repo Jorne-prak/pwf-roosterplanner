@@ -55,6 +55,14 @@ def check(data):
             if v not in subject_ids:report('Leerlingen',row,'vakken','Onbekend vak: '+v)
         if r.hoofdvak and r.hoofdvak in chosen:report('Leerlingen',row,'hoofdvak','Hoofdvak ook bij vakken ingevuld')
         if r.hoofdvak=='Horeca' and 'HACCP' not in subject_ids:report('Vakken',1,'vak','HACCP ontbreekt terwijl Horeca als hoofdvak is gekozen')
+        if r.hoofdvak and r.hoofdvak in subject_ids:
+            try:duration=int(subjects.loc[subjects.vak==r.hoofdvak,'blokken'].iloc[0])
+            except (ValueError,TypeError):duration=0
+            if duration!=2:report('Leerlingen',row,'hoofdvak','Een hoofdvak moet precies twee aaneengesloten blokken duren')
+        if r.hoofdvak=='Horeca' and 'HACCP' in subject_ids:
+            try:haccp_duration=int(subjects.loc[subjects.vak=='HACCP','blokken'].iloc[0])
+            except (ValueError,TypeError):haccp_duration=0
+            if haccp_duration!=1:report('Vakken',1,'blokken','HACCP moet één blok duren')
     for i,r in teachers.iterrows():
         row=i+2
         if not re.fullmatch(r'(?:DOC\w+|Docent\d+)',r.docent,re.I):report('Docenten',row,'docent','Gebruik een fictieve docentcode')

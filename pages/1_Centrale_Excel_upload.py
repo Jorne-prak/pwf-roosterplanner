@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controle_gegevens import check
+from rooster_engine_v06 import generate
 
 SHEETS = {
     'Leerlingen': ['leerling', 'leerjaar', 'stage', 'vakken', 'hoofdvak'],
@@ -20,7 +21,7 @@ SHEETS = {
 }
 
 st.title('PWF Roosterplanner 0.6 | Centrale Excel-upload')
-st.caption('Stap 3: één Excel-bestand inlezen, controleren en fouten per Excel-rij tonen. Nog geen koppeling aan de roosterberekening.')
+st.caption('Stap 4: één Excel-bestand controleren en een proefrooster berekenen met OR-Tools.')
 st.warning('Gebruik uitsluitend fictieve testcodes. Upload geen echte of herleidbare leerlinggegevens in deze testomgeving.')
 
 upload = st.file_uploader('Kies het centrale Excel-bestand', type=['xlsx'], key='pwf_central_upload')
@@ -76,6 +77,29 @@ else:
                 st.error(f'{len(findings)} probleemmeldingen gevonden. Pas het Excel-bestand aan en upload opnieuw.')
                 st.dataframe(findings,use_container_width=True,hide_index=True)
                 st.download_button('Download foutoverzicht (CSV)',findings.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_foutoverzicht_v06.csv',mime='text/csv')
-            st.info('De automatische roosterberekening blijft ongewijzigd. Een foutloze invoer garandeert nog geen haalbaar rooster.')
+            if findings.empty:
+                st.subheader('Stap 4: Excel naar OR-Tools')
+                st.caption('De berekening gebruikt alle acht tabbladen. Resultaat is een proefrooster, geen Presentis-import.')
+                if st.button('Genereer proefrooster uit Excel',type='primary'):
+                    with st.spinner('Rooster berekenen...'):
+                        result, problems=generate(cleaned)
+                    if problems:
+                        st.session_state.pop('pwf_v06_result',None)
+                        for problem in problems:st.error(problem)
+                    else:
+                        st.session_state['pwf_v06_result']=result
+                        st.success('Proefrooster berekend!')
+                if 'pwf_v06_result' in st.session_state:
+                    result=st.session_state['pwf_v06_result']
+                    choice=st.selectbox('Bekijk leerling',sorted(result.leerling.unique()),key='pwf_v06_student')
+                    selected_rows=result[result.leerling==choice].copy()
+                    selected_rows['omschrijving']=selected_rows.apply(lambda r: r['vak']+(' ['+r['groep']+']' if r['groep'] else '')+' ('+r['type']+')',axis=1)
+                    grid=selected_rows.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x),observed=True)
+                    st.dataframe(grid.reindex(index=[1,2,3],columns=['Ma','Di','Wo','Do','Vr']).fillna(''),use_container_width=True)
+                    st.dataframe(result,use_container_width=True,hide_index=True)
+                    st.download_button('Download proefrooster CSV (niet voor Presentis)',result.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_proefrooster_v06.csv',mime='text/csv')
+            else:
+                st.info('Corrigeer de fouten in Excel voordat een rooster kan worden berekend.')
+            st.caption('De bestaande roosterplanner op de hoofdpagina blijft ongewijzigd. Een foutloze invoer garandeert nog geen haalbaar rooster.')
     except Exception as exc:
         st.error(f'Excel kon niet worden verwerkt: {exc}')

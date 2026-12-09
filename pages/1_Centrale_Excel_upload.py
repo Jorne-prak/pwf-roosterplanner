@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controle_gegevens import check
 from rooster_engine_v06 import generate
+from roostercontrole_v06 import audit
 
 SHEETS = {
     'Leerlingen': ['leerling', 'leerjaar', 'stage', 'vakken', 'hoofdvak'],
@@ -88,7 +89,7 @@ else:
                         for problem in problems:st.error(problem)
                     else:
                         st.session_state['pwf_v06_result']=result
-                        st.success('Proefrooster berekend!')
+                        st.success('Proefrooster berekend. Controleer de audit hieronder.')
                 if 'pwf_v06_result' in st.session_state:
                     result=st.session_state['pwf_v06_result']
                     choice=st.selectbox('Bekijk leerling',sorted(result.leerling.unique()),key='pwf_v06_student')
@@ -97,6 +98,14 @@ else:
                     grid=selected_rows.pivot_table(index='blok',columns='dag',values='omschrijving',aggfunc=lambda x:' / '.join(x),observed=True)
                     st.dataframe(grid.reindex(index=[1,2,3],columns=['Ma','Di','Wo','Do','Vr']).fillna(''),use_container_width=True)
                     st.dataframe(result,use_container_width=True,hide_index=True)
+                    st.subheader('Uitgebreide roostercontrole')
+                    findings_rooster=audit(result,cleaned)
+                    if findings_rooster.empty:
+                        st.success('Roostercontrole: geen conflicten gevonden in de uitgevoerde controles.')
+                    else:
+                        st.error(f'{len(findings_rooster)} roosterprobleemmeldingen. Dit rooster is nog niet akkoord.')
+                        st.dataframe(findings_rooster,use_container_width=True,hide_index=True)
+                        st.download_button('Download roosterfouten',findings_rooster.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_roosterfouten_v06.csv',mime='text/csv')
                     st.download_button('Download proefrooster CSV (niet voor Presentis)',result.to_csv(index=False,sep=';').encode('utf-8-sig'),'PWF_proefrooster_v06.csv',mime='text/csv')
             else:
                 st.info('Corrigeer de fouten in Excel voordat een rooster kan worden berekend.')

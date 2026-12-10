@@ -21,7 +21,7 @@ items=[
  ('⚙️ Rooster genereren','Bereken een proefrooster met OR-Tools.',
   'Naar roosterberekening','pages/7_Rooster_genereren_v08.py'),
  ('✅ Rooster controleren','Controleer de roosterregels en de voorlopige export.',
-  'Naar roostercontrole','pages/5_Presentis_exportcontrole.py'),
+  'Naar roostercontrole','pages/8_Rooster_controleren_v08.py'),
 ]
 for idx,(col,item) in enumerate(zip(cols,items)):
     title,description,label,target=item

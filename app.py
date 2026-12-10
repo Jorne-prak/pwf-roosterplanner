@@ -6,7 +6,7 @@ st.set_page_config(page_title='PWF Roosterplanner',page_icon='📅',layout='wide
 PAGES=[
  ('🏠 Dashboard','dashboard_v08.py'),
  ('📂 Gegevens invoeren','pages/6_Gegevensinvoer_v08.py'),
- ('⚙️ Rooster genereren','pages/3_Excel_naar_Presentis_proef.py'),
+ ('⚙️ Rooster genereren','pages/7_Rooster_genereren_v08.py'),
  ('✅ Rooster controleren','pages/5_Presentis_exportcontrole.py'),
  ('📥 Exporteren naar Presentis','pages/4_Presentis_codes_automatisch.py'),
 ]

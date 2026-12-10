@@ -44,11 +44,14 @@ with st.expander('Welke negen tabbladen zijn nodig?',expanded=False):
 st.subheader('1. Excel-bestand uploaden')
 upload=st.file_uploader('Selecteer het centrale Excel-bestand (.xlsx)',type=['xlsx'],key='pwf_v08_input')
 if upload is None:
-    st.info('Upload een Excel-bestand om de negen tabbladen te controleren.')
-    st.stop()
+    if 'pwf_v08_excel_bytes' in st.session_state:
+        st.success('Er staat al een gecontroleerd Excel-bestand klaar in deze sessie.')
+    else:
+        st.info('Upload een Excel-bestand om de negen tabbladen te controleren.')
+        st.stop()
 
 try:
-    raw=upload.getvalue()
+    raw=upload.getvalue() if upload is not None else st.session_state['pwf_v08_excel_bytes']
     if len(raw)>5_000_000:raise ValueError('Het Excel-bestand is groter dan 5 MB.')
     book=pd.read_excel(io.BytesIO(raw),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
 except Exception as exc:
@@ -96,13 +99,21 @@ c2.metric('Fictieve leerlingen',len(tables['Leerlingen']) if 'Leerlingen' in tab
 c3.metric('Probleemmeldingen',len(errors))
 st.dataframe(pd.DataFrame(overview),hide_index=True,use_container_width=True)
 if errors:
+    st.session_state.pop('pwf_v08_excel_bytes',None)
+    st.session_state.pop('pwf_v08_resultaat',None)
     st.error(f'{len(errors)} aandachtspunt(en). Corrigeer het Excel-bestand en upload opnieuw.')
     for err in errors:st.write('• '+err)
     st.stop()
 
+# Bewaar alleen fictieve testinvoer in het geheugen van deze Streamlit-sessie.
+if st.session_state.get('pwf_v08_excel_bytes') != raw:
+    st.session_state.pop('pwf_v08_resultaat',None)
+st.session_state['pwf_v08_excel_bytes']=raw
 st.success('Structuurcontrole akkoord: alle negen tabbladen en verplichte kolommen zijn aanwezig.')
 st.caption('Dit is een eerste controle. De bestaande uitgebreide gegevenscontrole en roostercontrole blijven noodzakelijk.')
 st.subheader('3. Ingelezen gegevens bekijken')
 selected=st.selectbox('Kies een tabblad',list(SHEETS))
 st.dataframe(tables[selected],hide_index=True,use_container_width=True)
-st.info('De gegevens zijn alleen ingelezen en bekeken. Ga via het menu naar Rooster genereren om een proefrooster te maken.')
+st.info('Het bestand is tijdelijk bewaard in deze browsersessie. Ga naar Rooster genereren zonder opnieuw te uploaden.')
+if st.button('Verder naar Rooster genereren',type='primary'):
+    st.switch_page('pages/7_Rooster_genereren_v08.py')

@@ -9,7 +9,7 @@ PAGES=[
  ('📂 Gegevens invoeren','pages/6_Gegevensinvoer_v08.py'),
  ('⚙️ Rooster genereren','pages/7_Rooster_genereren_v08.py'),
  ('✅ Rooster controleren','pages/8_Rooster_controleren_v08.py'),
- ('📥 Exporteren naar Presentis','pages/4_Presentis_codes_automatisch.py'),
+ ('📥 Exporteren naar Presentis','pages/9_Exporteren_Presentis_v08.py'),
 ]
 missing=[path for _,path in PAGES if not (ROOT/path).is_file()]
 if missing:

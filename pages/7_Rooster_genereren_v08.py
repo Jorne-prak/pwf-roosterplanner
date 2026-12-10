@@ -6,7 +6,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
 from rooster_engine_v06 import generate
 
 st.markdown('''<style>

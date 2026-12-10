@@ -17,7 +17,7 @@ with c1:
 with c2:
  st.markdown('### ⚙️ Rooster genereren')
  st.write('Bereken een proefrooster met OR-Tools.')
- if st.button('Naar roosterberekening',use_container_width=True):st.switch_page('pages/3_Excel_naar_Presentis_proef.py')
+ if st.button('Naar roosterberekening',use_container_width=True):st.switch_page('pages/7_Rooster_genereren_v08.py')
 with c3:
  st.markdown('### ✅ Rooster controleren')
  st.write('Controleer de roosterregels en de voorlopige export.')

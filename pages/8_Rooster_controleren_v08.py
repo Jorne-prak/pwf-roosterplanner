@@ -6,7 +6,7 @@ import sys
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modules"))
 from roostercontrole_v06 import audit
 
 st.markdown('''<style>

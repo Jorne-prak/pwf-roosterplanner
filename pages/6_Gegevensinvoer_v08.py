@@ -19,6 +19,7 @@ EXTRA = {
  'Klassen':['klas','leerjaar','avo_blokken_per_week','max_avo_per_dag','groepsstage_dagen','gezamenlijke_avo','status'],
  'Stagecapaciteit':['stagebedrijf','dag','max_leerlingen','status'],
  'Roosterregels':['regelcode','omschrijving','waarde','eenheid','type','toepassing','status'],
+ 'Lokaalregels':['vak','lokaal','toegestaan'],
 }
 DAYS={'Ma','Di','Wo','Do','Vr'}
 
@@ -29,7 +30,7 @@ st.markdown('''<style>
 .pwf-head p{color:#e1f2f8;margin:0}
 </style>''',unsafe_allow_html=True)
 st.markdown('''<div class="pwf-head"><strong>Praktijkschool Westfriesland · Gegevensbeheer</strong>
-<h1>Gegevens invoeren</h1><p>Upload het centrale Excel-bestand met negen of twaalf tabbladen.</p></div>''',unsafe_allow_html=True)
+<h1>Gegevens invoeren</h1><p>Upload het centrale Excel-bestand met negen, twaalf of dertien tabbladen.</p></div>''',unsafe_allow_html=True)
 st.warning('Gebruik uitsluitend fictieve testgegevens. De drie nieuwe parameterbladen worden nog niet toegepast door OR-Tools.')
 with st.expander('Overzicht van de tabbladen'):
  st.dataframe(pd.DataFrame([{'Tabblad':k,'Status':'Verplicht (bestaand)'} for k in BASIS]+[
@@ -96,6 +97,14 @@ if 'Stagecapaciteit' in tables:
   except ValueError:errors.append(f'Stagecapaciteit rij {idx+2}: maximum moet een niet-negatief geheel getal zijn.')
   if r['dag'] not in DAYS:errors.append(f'Stagecapaciteit rij {idx+2}: gebruik Ma, Di, Wo, Do of Vr.')
   if not r['stagebedrijf']:errors.append(f'Stagecapaciteit rij {idx+2}: stagebedrijf ontbreekt.')
+if 'Lokaalregels' in tables:
+ rooms=tables['Lokaalregels']
+ if rooms.duplicated(['vak','lokaal']).any():errors.append('Lokaalregels: dubbele vak-lokaalcombinatie.')
+ if not rooms['toegestaan'].str.lower().isin(['ja','nee']).all():errors.append('Lokaalregels: gebruik Ja of Nee.')
+ if 'Vakken' in tables and 'Lokalen' in tables:
+  for _,row in rooms.iterrows():
+   if row['vak'] not in set(tables['Vakken']['vak']):errors.append('Lokaalregels: onbekend vak '+row['vak'])
+   if row['lokaal'] not in set(tables['Lokalen']['lokaal']):errors.append('Lokaalregels: onbekend lokaal '+row['lokaal'])
 if 'Roosterregels' in tables:
  rules=tables['Roosterregels']
  if rules['regelcode'].eq('').any() or rules['regelcode'].duplicated().any():errors.append('Roosterregels: regelcode ontbreekt of is dubbel.')
@@ -106,7 +115,7 @@ if 'Roosterregels' in tables:
 
 present=sum(k in tables for k in BASIS)+sum(k in tables for k in EXTRA)
 c1,c2,c3=st.columns(3)
-c1.metric('Tabbladen aanwezig',f'{present} / 12')
+c1.metric('Tabbladen aanwezig',f'{present} / 13')
 c2.metric('Fictieve leerlingen',len(tables['Leerlingen']) if 'Leerlingen' in tables else 0)
 c3.metric('Probleemmeldingen',len(errors))
 st.dataframe(pd.DataFrame(summary),use_container_width=True,hide_index=True)
@@ -121,7 +130,7 @@ if st.session_state.get('pwf_v08_excel_bytes')!=raw:
  st.session_state.pop('pwf_v08_resultaat',None)
 st.session_state['pwf_v08_excel_bytes']=raw
 if all(k in tables for k in EXTRA):
- st.success('Structuur- en parametercontrole akkoord: twaalf tabbladen ingelezen.')
+ st.success(f'Structuur- en parametercontrole akkoord: {present} tabbladen ingelezen.')
 else:
  st.success('Structuurcontrole akkoord: bestaande negen tabbladen ingelezen.')
  st.info('De drie extra parameterbladen ontbreken. Dat is toegestaan voor oudere testbestanden.')

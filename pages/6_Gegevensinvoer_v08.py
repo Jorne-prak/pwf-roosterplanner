@@ -1,119 +1,133 @@
-"""PWF 0.8: overzichtelijke centrale Excel-invoer, uitsluitend fictieve data."""
+"""PWF 0.9 stap 3B: 9 of 12 tabbladen, compatibel met bestaande sessierooster."""
 import io
 import re
 import pandas as pd
 import streamlit as st
 
-SHEETS = {
-    'Leerlingen': ['leerling','leerjaar','stage','vakken','hoofdvak'],
-    'Docenten': ['docent','vakken','beschikbaar'],
-    'Vakken': ['vak','blokken','max_groep'],
-    'VasteBlokken': ['leerling','dag','blok','activiteit'],
-    'VasteAVO': ['leerling','dag','blok','vak','docent','lokaal'],
-    'Groepsstage': ['leerling','stagegroep','stagedagen'],
-    'Praktijkgroepen': ['leerling','vak','praktijkgroep'],
-    'Lokalen': ['lokaal','type'],
-    'PresentisCodes': ['Type','InterneCode','FictieveNaam','PresentisCode','Toelichting'],
+BASIS = {
+ 'Leerlingen':['leerling','leerjaar','stage','vakken','hoofdvak'],
+ 'Docenten':['docent','vakken','beschikbaar'],
+ 'Vakken':['vak','blokken','max_groep'],
+ 'VasteBlokken':['leerling','dag','blok','activiteit'],
+ 'VasteAVO':['leerling','dag','blok','vak','docent','lokaal'],
+ 'Groepsstage':['leerling','stagegroep','stagedagen'],
+ 'Praktijkgroepen':['leerling','vak','praktijkgroep'],
+ 'Lokalen':['lokaal','type'],
+ 'PresentisCodes':['Type','InterneCode','FictieveNaam','PresentisCode','Toelichting'],
 }
+EXTRA = {
+ 'Klassen':['klas','leerjaar','avo_blokken_per_week','max_avo_per_dag','groepsstage_dagen','gezamenlijke_avo','status'],
+ 'Stagecapaciteit':['stagebedrijf','dag','max_leerlingen','status'],
+ 'Roosterregels':['regelcode','omschrijving','waarde','eenheid','type','toepassing','status'],
+}
+DAYS={'Ma','Di','Wo','Do','Vr'}
 
 st.markdown('''<style>
 .block-container{max-width:1160px;padding-top:1.7rem}
 .pwf-head{background:linear-gradient(110deg,#123456,#215d80);padding:1.65rem 2rem;border-radius:16px;color:white;margin-bottom:1.4rem}
 .pwf-head h1{font-size:1.85rem;color:white;margin:0 0 .4rem}
 .pwf-head p{color:#e1f2f8;margin:0}
-.pwf-label{font-size:.82rem;letter-spacing:.08em;text-transform:uppercase;color:#537f96;font-weight:700}
 </style>''',unsafe_allow_html=True)
-st.markdown('''<div class="pwf-head"><div class="pwf-label" style="color:#b8e6f5">PWF Roosterplanner · Gegevensbeheer</div>
-<h1>Gegevens invoeren</h1><p>Upload één centraal Excel-bestand. Controleer de structuur voordat je een proefrooster berekent.</p></div>''',unsafe_allow_html=True)
+st.markdown('''<div class="pwf-head"><strong>Praktijkschool Westfriesland · Gegevensbeheer</strong>
+<h1>Gegevens invoeren</h1><p>Upload het centrale Excel-bestand met negen of twaalf tabbladen.</p></div>''',unsafe_allow_html=True)
+st.warning('Gebruik uitsluitend fictieve testgegevens. De drie nieuwe parameterbladen worden nog niet toegepast door OR-Tools.')
+with st.expander('Overzicht van de tabbladen'):
+ st.dataframe(pd.DataFrame([{'Tabblad':k,'Status':'Verplicht (bestaand)'} for k in BASIS]+[
+  {'Tabblad':k,'Status':'Optioneel (nieuwe parameter)'} for k in EXTRA]),hide_index=True,use_container_width=True)
 
-st.warning('Gebruik uitsluitend fictieve leerling- en docentcodes. De testapp is niet ingericht voor echte persoonsgegevens.')
-with st.expander('Welke negen tabbladen zijn nodig?',expanded=False):
-    descriptions = {
-        'Leerlingen':'Leerjaar, stagedagen, vakken en hoofdvak',
-        'Docenten':'Vaktoewijzing en beschikbaarheid',
-        'Vakken':'Lesduur en maximale groepsgrootte',
-        'VasteBlokken':'Niet-verplaatsbare reserveringen',
-        'VasteAVO':'AVO, docent en lokaal',
-        'Groepsstage':'Groepen en vaste stagedagen',
-        'Praktijkgroepen':'Leerlingen en praktijkgroepen',
-        'Lokalen':'Beschikbare ruimtes',
-        'PresentisCodes':'Fictieve koppelingen naar Presentis-codes',
-    }
-    st.dataframe(pd.DataFrame([{'Tabblad':k,'Inhoud':v} for k,v in descriptions.items()]),hide_index=True,use_container_width=True)
-
-st.subheader('1. Excel-bestand uploaden')
-upload=st.file_uploader('Selecteer het centrale Excel-bestand (.xlsx)',type=['xlsx'],key='pwf_v08_input')
-if upload is None:
-    if 'pwf_v08_excel_bytes' in st.session_state:
-        st.success('Er staat al een gecontroleerd Excel-bestand klaar in deze sessie.')
-    else:
-        st.info('Upload een Excel-bestand om de negen tabbladen te controleren.')
-        st.stop()
-
+st.subheader('1. Excel uploaden')
+upload=st.file_uploader('Selecteer Excel-bestand (.xlsx)',type=['xlsx'],key='pwf_v09_input')
+if upload is None and 'pwf_v08_excel_bytes' not in st.session_state:
+ st.info('Upload een fictief Excel-bestand om de gegevens te controleren.')
+ st.stop()
+raw=upload.getvalue() if upload is not None else st.session_state['pwf_v08_excel_bytes']
 try:
-    raw=upload.getvalue() if upload is not None else st.session_state['pwf_v08_excel_bytes']
-    if len(raw)>5_000_000:raise ValueError('Het Excel-bestand is groter dan 5 MB.')
-    book=pd.read_excel(io.BytesIO(raw),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
+ if len(raw)>5_000_000:raise ValueError('Het bestand is groter dan 5 MB.')
+ book=pd.read_excel(io.BytesIO(raw),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
 except Exception as exc:
-    st.error(f'Het bestand kon niet worden gelezen: {exc}')
-    st.stop()
+ st.error(f'Excel kon niet worden ingelezen: {exc}')
+ st.stop()
 
-st.subheader('2. Gegevens controleren')
-missing=[name for name in SHEETS if name not in book]
-errors=[];tables={};overview=[]
-for name,cols in SHEETS.items():
-    if name not in book:
-        overview.append({'Tabblad':name,'Status':'Ontbreekt','Rijen':0})
-        errors.append(f'Tabblad {name} ontbreekt.')
-        continue
-    frame=book[name].copy()
-    # Preserve exact PresentisCodes capitalization, normalize other sheet headers.
-    if name!='PresentisCodes':frame.columns=[str(c).strip().lower() for c in frame.columns]
-    absent=[c for c in cols if c not in frame.columns]
-    if absent:errors.append(f'{name}: ontbrekende kolommen: {", ".join(absent)}')
-    else:tables[name]=frame[cols].fillna('').astype(str).apply(lambda c:c.str.strip())
-    overview.append({'Tabblad':name,'Status':'Kolommen ontbreken' if absent else 'Aanwezig','Rijen':len(frame)})
+st.subheader('2. Structuur en parameters controleren')
+errors=[];warnings=[];tables={};summary=[]
+for name,columns in {**BASIS,**EXTRA}.items():
+ if name not in book:
+  if name in BASIS:errors.append(f'{name}: verplicht tabblad ontbreekt.')
+  summary.append({'Tabblad':name,'Status':'Ontbreekt (optioneel)' if name in EXTRA else 'Ontbreekt (verplicht)','Rijen':0})
+  continue
+ frame=book[name].copy()
+ if name!='PresentisCodes':frame.columns=[str(c).strip().lower() for c in frame.columns]
+ missing=[c for c in columns if c not in frame.columns]
+ if missing:errors.append(f'{name}: ontbrekende kolommen: {", ".join(missing)}')
+ else:tables[name]=frame[columns].fillna('').astype(str).apply(lambda col:col.str.strip())
+ summary.append({'Tabblad':name,'Status':'Kolommen ontbreken' if missing else 'Aanwezig','Rijen':len(frame)})
 
 if 'Leerlingen' in tables:
-    ids=tables['Leerlingen']['leerling']
-    if ids.empty or not ids.str.fullmatch(r'(?:TEST\w+|Leerling\d+)',case=False).all():
-        errors.append('Leerlingen: gebruik uitsluitend fictieve codes zoals TEST001.')
-    if ids.duplicated().any():errors.append('Leerlingen: dubbele leerlingcodes.')
+ ids=tables['Leerlingen']['leerling']
+ if ids.empty or not ids.str.fullmatch(r'(?:TEST\w+|Leerling\d+)',case=False).all():errors.append('Leerlingen: gebruik fictieve codes, zoals TEST001.')
+ if ids.duplicated().any():errors.append('Leerlingen: dubbele codes.')
 if 'Docenten' in tables:
-    ids=tables['Docenten']['docent']
-    if ids.empty or not ids.str.fullmatch(r'(?:DOC\w+|Docent\d+)',case=False).all():
-        errors.append('Docenten: gebruik uitsluitend fictieve codes zoals DOC01.')
-    if ids.duplicated().any():errors.append('Docenten: dubbele docentcodes.')
+ ids=tables['Docenten']['docent']
+ if ids.empty or not ids.str.fullmatch(r'(?:DOC\w+|Docent\d+)',case=False).all():errors.append('Docenten: gebruik fictieve codes, zoals DOC01.')
+ if ids.duplicated().any():errors.append('Docenten: dubbele codes.')
 if 'PresentisCodes' in tables:
-    mapping=tables['PresentisCodes']
-    if mapping[['Type','InterneCode','PresentisCode']].eq('').any().any():
-        errors.append('PresentisCodes: type of code ontbreekt.')
-    if mapping.duplicated(['Type','InterneCode']).any():
-        errors.append('PresentisCodes: dubbele interne code binnen hetzelfde type.')
-    if mapping.duplicated(['Type','PresentisCode']).any():
-        errors.append('PresentisCodes: dubbele Presentis-code binnen hetzelfde type.')
+ m=tables['PresentisCodes']
+ if m[['Type','InterneCode','PresentisCode']].eq('').any().any():errors.append('PresentisCodes: een type of code ontbreekt.')
+ for col in ['InterneCode','PresentisCode']:
+  if m.duplicated(['Type',col]).any():errors.append(f'PresentisCodes: dubbele {col} binnen een type.')
 
+if 'Klassen' in tables:
+ classes=tables['Klassen']
+ if classes['klas'].duplicated().any():errors.append('Klassen: dubbele klascode.')
+ for idx,r in classes.iterrows():
+  try:
+   year=int(r['leerjaar']);weekly=int(r['avo_blokken_per_week']);daily=int(r['max_avo_per_dag']);days=int(r['groepsstage_dagen'])
+   if min(weekly,daily,days)<0 or weekly>15 or daily>3 or days>5:raise ValueError()
+   if year==3 and (weekly!=3 or daily>2 or days!=2):
+    errors.append(f'Klassen rij {idx+2}: klas 3 vereist 3 AVO-blokken, maximaal 2 per dag en 2 stagedagen.')
+  except ValueError:errors.append(f'Klassen rij {idx+2}: ongeldige numerieke parameter.')
+if 'Stagecapaciteit' in tables:
+ caps=tables['Stagecapaciteit']
+ if caps.duplicated(['stagebedrijf','dag']).any():errors.append('Stagecapaciteit: dubbele combinatie van bedrijf en dag.')
+ for idx,r in caps.iterrows():
+  try:
+   capacity=int(r['max_leerlingen'])
+   if capacity<0:raise ValueError()
+  except ValueError:errors.append(f'Stagecapaciteit rij {idx+2}: maximum moet een niet-negatief geheel getal zijn.')
+  if r['dag'] not in DAYS:errors.append(f'Stagecapaciteit rij {idx+2}: gebruik Ma, Di, Wo, Do of Vr.')
+  if not r['stagebedrijf']:errors.append(f'Stagecapaciteit rij {idx+2}: stagebedrijf ontbreekt.')
+if 'Roosterregels' in tables:
+ rules=tables['Roosterregels']
+ if rules['regelcode'].eq('').any() or rules['regelcode'].duplicated().any():errors.append('Roosterregels: regelcode ontbreekt of is dubbel.')
+ for idx,r in rules.iterrows():
+  if r['type'] not in ('Hard','Zacht','Hard voorlopig'):
+   errors.append(f'Roosterregels rij {idx+2}: type moet Hard, Zacht of Hard voorlopig zijn.')
+  if not r['waarde']:errors.append(f'Roosterregels rij {idx+2}: waarde ontbreekt.')
+
+present=sum(k in tables for k in BASIS)+sum(k in tables for k in EXTRA)
 c1,c2,c3=st.columns(3)
-c1.metric('Tabbladen aanwezig',f'{len(SHEETS)-len(missing)} / {len(SHEETS)}')
+c1.metric('Tabbladen aanwezig',f'{present} / 12')
 c2.metric('Fictieve leerlingen',len(tables['Leerlingen']) if 'Leerlingen' in tables else 0)
 c3.metric('Probleemmeldingen',len(errors))
-st.dataframe(pd.DataFrame(overview),hide_index=True,use_container_width=True)
+st.dataframe(pd.DataFrame(summary),use_container_width=True,hide_index=True)
 if errors:
-    st.session_state.pop('pwf_v08_excel_bytes',None)
-    st.session_state.pop('pwf_v08_resultaat',None)
-    st.error(f'{len(errors)} aandachtspunt(en). Corrigeer het Excel-bestand en upload opnieuw.')
-    for err in errors:st.write('• '+err)
-    st.stop()
+ st.session_state.pop('pwf_v08_excel_bytes',None)
+ st.session_state.pop('pwf_v08_resultaat',None)
+ st.error(f'{len(errors)} fout(en) gevonden. Pas het Excel-bestand aan en upload opnieuw.')
+ for e in errors:st.write('• '+e)
+ st.stop()
 
-# Bewaar alleen fictieve testinvoer in het geheugen van deze Streamlit-sessie.
-if st.session_state.get('pwf_v08_excel_bytes') != raw:
-    st.session_state.pop('pwf_v08_resultaat',None)
+if st.session_state.get('pwf_v08_excel_bytes')!=raw:
+ st.session_state.pop('pwf_v08_resultaat',None)
 st.session_state['pwf_v08_excel_bytes']=raw
-st.success('Structuurcontrole akkoord: alle negen tabbladen en verplichte kolommen zijn aanwezig.')
-st.caption('Dit is een eerste controle. De bestaande uitgebreide gegevenscontrole en roostercontrole blijven noodzakelijk.')
-st.subheader('3. Ingelezen gegevens bekijken')
-selected=st.selectbox('Kies een tabblad',list(SHEETS))
-st.dataframe(tables[selected],hide_index=True,use_container_width=True)
-st.info('Het bestand is tijdelijk bewaard in deze browsersessie. Ga naar Rooster genereren zonder opnieuw te uploaden.')
+if all(k in tables for k in EXTRA):
+ st.success('Structuur- en parametercontrole akkoord: twaalf tabbladen ingelezen.')
+else:
+ st.success('Structuurcontrole akkoord: bestaande negen tabbladen ingelezen.')
+ st.info('De drie extra parameterbladen ontbreken. Dat is toegestaan voor oudere testbestanden.')
+st.caption('Deze controle beoordeelt de nieuwe parameterstructuur, niet de haalbaarheid van een rooster. OR-Tools gebruikt voorlopig de bestaande acht rekenbladen.')
+st.subheader('3. Gegevens bekijken')
+selected=st.selectbox('Kies een tabblad',list(tables))
+st.dataframe(tables[selected],use_container_width=True,hide_index=True)
 if st.button('Verder naar Rooster genereren',type='primary'):
-    st.switch_page('pages/7_Rooster_genereren_v08.py')
+ st.switch_page('pages/7_Rooster_genereren_v08.py')

@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'modules'))
 from rooster_engine_v06 import generate
 from avo_klas3_v09 import generate_met_avo
 from stagecapaciteit_v09 import controleer_stagecapaciteit
+from avo_lokalen_v09 import generate_met_avo_en_lokalen
+from lokaalregels_v09 import controleer as controleer_lokalen
 
 st.markdown('''<style>
 .block-container{max-width:1160px;padding-top:1.7rem}
@@ -26,7 +28,7 @@ if 'pwf_v08_excel_bytes' not in st.session_state:
  st.stop()
 try:
  sheets=pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
- needed=['Leerlingen','Docenten','Vakken','VasteBlokken','VasteAVO','Groepsstage','Praktijkgroepen','Lokalen']
+ needed=['Leerlingen','Docenten','Vakken','VasteBlokken','VasteAVO','Groepsstage','Praktijkgroepen','Lokalen','Lokaalregels']
  missing=[n for n in needed if n not in sheets]
  if missing:raise ValueError('Ontbrekende tabbladen: '+', '.join(missing))
  data={k:sheets[k].copy() for k in needed}
@@ -71,13 +73,20 @@ elif use_avo:
  stage_errors=['Stagecapaciteit ontbreekt: roosterberekening geblokkeerd totdat de capaciteitscontrole mogelijk is.']
  st.error(stage_errors[0])
 
+lokaal_toegestaan,lokaal_errors=controleer_lokalen(data)
+if lokaal_errors:
+ st.error('Harde lokaalregels zijn ongeldig; berekenen is geblokkeerd.')
+ for error in lokaal_errors:st.write('• '+error)
+else:
+ st.success('Harde lokaalregels akkoord: alleen toegestane vak-lokaalcombinaties worden gebruikt.')
+
 st.subheader('2. Rooster berekenen')
-if st.button('Genereer rooster',type='primary',use_container_width=True,disabled=bool(stage_errors)):
+if st.button('Genereer rooster',type='primary',use_container_width=True,disabled=bool(stage_errors or lokaal_errors)):
  st.session_state.pop('pwf_v08_resultaat',None)
  with st.spinner('Rooster en gezamenlijke AVO berekenen...'):
   start=time.perf_counter()
   try:
-   result,errors=(generate_met_avo(data,seconds=30) if use_avo else generate(data,seconds=30))
+   result,errors=generate_met_avo_en_lokalen(data,seconds=30)
   except Exception as exc:
    result,errors=None,[f'Berekening mislukt: {exc}']
   elapsed=time.perf_counter()-start

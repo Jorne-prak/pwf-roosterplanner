@@ -9,6 +9,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'modules'))
 from rooster_engine_v06 import generate
 from avo_klas3_v09 import generate_met_avo
+from stagecapaciteit_v09 import controleer_stagecapaciteit
 
 st.markdown('''<style>
 .block-container{max-width:1160px;padding-top:1.7rem}
@@ -36,6 +37,8 @@ try:
  use_avo='Klassen' in sheets
  if use_avo:
   data['Klassen']=sheets['Klassen'].copy()
+  if 'Stagecapaciteit' in sheets:
+   data['Stagecapaciteit']=sheets['Stagecapaciteit'].copy()
   if 'klas' not in data['Leerlingen'].columns:
    raise ValueError('Voor gezamenlijke AVO is de kolom klas op Leerlingen verplicht.')
 except Exception as exc:
@@ -54,8 +57,22 @@ if use_avo:
 else:
  st.info('Oud Excel-formaat: de bestaande roosterberekening blijft beschikbaar zonder automatische gezamenlijke AVO.')
 
+stage_errors=[]
+if use_avo and 'Stagecapaciteit' in data:
+ st.subheader('Stagecapaciteit klas 3')
+ stage_errors,stage_summary=controleer_stagecapaciteit(data)
+ if stage_errors:
+  st.error(f'{len(stage_errors)} stagefout(en). Berekenen is geblokkeerd.')
+  for error in stage_errors:st.write('• '+error)
+ else:
+  st.success('Stagecapaciteit akkoord. De bestaande groepsstage-indeling blijft vast.')
+ st.dataframe(pd.DataFrame(stage_summary),use_container_width=True,hide_index=True)
+elif use_avo:
+ stage_errors=['Stagecapaciteit ontbreekt: roosterberekening geblokkeerd totdat de capaciteitscontrole mogelijk is.']
+ st.error(stage_errors[0])
+
 st.subheader('2. Rooster berekenen')
-if st.button('Genereer rooster',type='primary',use_container_width=True):
+if st.button('Genereer rooster',type='primary',use_container_width=True,disabled=bool(stage_errors)):
  st.session_state.pop('pwf_v08_resultaat',None)
  with st.spinner('Rooster en gezamenlijke AVO berekenen...'):
   start=time.perf_counter()

@@ -35,7 +35,7 @@ def genereer_maatwerk(data,seconds=20,max_pogingen=30):
     current={k:v.copy() for k,v in data.items()}
     pupils=current['Leerlingen'].copy()
     if 'leerling' not in pupils or 'vakken' not in pupils:
-        return None,pd.DataFrame(columns=COLUMNS),['Leerlingen mist leerling of vakken.']
+        return None,pd.DataFrame(columns=COLUMNS),['Leerlingen mist leerling of vakken.'],None
     # Groepsverzoeken worden als één eenheid weggelaten om groepsintegriteit te behouden.
     membership=defaultdict(set)
     for r in current['Praktijkgroepen'].to_dict('records'):
@@ -51,7 +51,7 @@ def genereer_maatwerk(data,seconds=20,max_pogingen=30):
             if (str(r['leerling']),vak) not in covered:requests.append((vak,(str(r['leerling']),),''))
     # Eerst een strikt rooster proberen.
     roster,errors=generate_met_vaste_lessen(current,seconds=seconds)
-    if roster is not None and not errors:return roster,pd.DataFrame(columns=COLUMNS),[]
+    if roster is not None and not errors:return roster,pd.DataFrame(columns=COLUMNS),[],current
     skipped=[]
     # Alleen gewone flexibele vakverzoeken mogen wijken, met expliciete registratie.
     # Bij mislukking wordt een verzoek verwijderd en opnieuw doorgerekend.
@@ -68,10 +68,10 @@ def genereer_maatwerk(data,seconds=20,max_pogingen=30):
         roster,errors=generate_met_vaste_lessen(current,seconds=seconds)
         if roster is not None and not errors:break
     if roster is None or errors:
-        return None,pd.DataFrame(columns=COLUMNS),['Zelfs met flexibele vakken uitgesteld geen geldig rooster. Harde regels niet versoepeld.']+(errors or [])
+        return None,pd.DataFrame(columns=COLUMNS),['Zelfs met flexibele vakken uitgesteld geen geldig rooster. Harde regels niet versoepeld.']+(errors or []),None
     puzzles=[]
     for vak,ids,group in skipped:
         for sid in ids:
             puzzles.append([sid,vak,'Gewenst vak niet geplaatst; capaciteit, stage of beschikbaarheid onderzoeken',
                             _alternatief(data,sid,vak),'Open - handmatig beoordelen','Gewenst vak'])
-    return roster,pd.DataFrame(puzzles,columns=COLUMNS),['Maatwerkrooster is gedeeltelijk; onopgeloste vakken zijn expliciet geregistreerd.']
+    return roster,pd.DataFrame(puzzles,columns=COLUMNS),['Maatwerkrooster is gedeeltelijk; onopgeloste vakken zijn expliciet geregistreerd.'],current

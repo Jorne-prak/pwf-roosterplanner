@@ -18,8 +18,9 @@ try:
     data=pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
     for field in ('blokken','max_groep'):data['Vakken'][field]=pd.to_numeric(data['Vakken'][field],errors='raise')
     result=st.session_state['pwf_v08_resultaat']
-    old=audit(result.copy(),data)
-    extra=audit_extra(result.copy(),data)
+    check_data=st.session_state.get('pwf_v09_check_data',data)
+    old=audit(result.copy(),check_data)
+    extra=audit_extra(result.copy(),check_data)
     problems=pd.concat([old,extra],ignore_index=True).drop_duplicates().reset_index(drop=True)
 except Exception as exc:
     st.error(f'Roostercontrole mislukt: {exc}')
@@ -29,6 +30,10 @@ c1,c2,c3=st.columns(3)
 c1.metric('Leerlingen',result['leerling'].nunique())
 c2.metric('Roosterregels',len(result))
 c3.metric('Probleemmeldingen',len(problems))
+puzzles=st.session_state.get('pwf_v09_puzzelpunten',pd.DataFrame())
+if len(puzzles):
+    st.warning(f'{len(puzzles)} open puzzelpunten. Dit rooster is onvolledig.')
+    st.dataframe(puzzles,hide_index=True,use_container_width=True)
 if problems.empty:
     st.success('Geen problemen gevonden in de uitgevoerde roostercontroles.')
 else:

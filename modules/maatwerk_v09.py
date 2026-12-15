@@ -12,19 +12,69 @@ COLUMNS=['Leerling','Vak','Probleem','Mogelijk alternatief','Status','Prioriteit
 
 def _split(v):return [x.strip() for x in str(v or '').split(',') if x.strip()]
 
-def _alternatief(data,sid,vak):
-    p=data['Leerlingen'].set_index('leerling').loc[sid]
-    days=set(_split(p.get('stage','')))
-    for r in data['Groepsstage'].to_dict('records'):
-        if str(r['leerling'])==sid:days=set(_split(r['stagedagen']))
-    candidates=[]
-    for t in data['Docenten'].to_dict('records'):
-        if vak not in _split(t['vakken']):continue
-        for slot in _split(t['beschikbaar']):
-            if len(slot)>2 and slot[:2] not in days:
-                candidates.append(f'{slot[:2]} blok {slot[2:]} met {t["docent"]}')
-    if candidates:return 'Onderzoek '+', '.join(sorted(set(candidates))[:3])+'; controleer groepsruimte en lokaal'
-    return 'Geen beschikbaar docentmoment buiten stage; overleg over maatwerk'
+def _alternatief(data,sid,vak,rooster=None):
+    """Conservatieve kandidaatcheck, geen gegarandeerd vrij rooster."""
+    from collections import defaultdict
+    student_rows=data['Leerlingen']
+    matched=student_rows[student_rows['leerling'].astype(str).eq(str(sid))]
+    if matched.empty:return 'Leerling niet gevonden; handmatig onderzoeken'
+    pupil=matched.iloc[0]
+    stagedays=set(_split(pupil.get('stage','')))
+    for row in data['Groepsstage'].to_dict('records'):
+        if str(row.get('leerling'))==str(sid):
+            stagedays=set(_split(row.get('stagedagen','')))
+    vakrows=data['Vakken'][data['Vakken']['vak'].astype(str).eq(str(vak))]
+    if vakrows.empty:return 'Vakduur onbekend; handmatig onderzoeken'
+    try:duration=int(vakrows.iloc[0]['blokken'])
+    except (ValueError,TypeError):return 'Ongeldige vakduur; handmatig onderzoeken'
+    if duration not in (1,2,3):return 'Vakduur buiten 1-3 blokken; handmatig onderzoeken'
+    rooms=set()
+    if 'Lokaalregels' in data:
+        for row in data['Lokaalregels'].to_dict('records'):
+            if str(row.get('vak'))==vak and str(row.get('toegestaan','')).strip().lower()=='ja':
+                rooms.add(str(row.get('lokaal','')).strip())
+    if not rooms:return 'Geen geschikt lokaal voor dit vak; overleg over maatwerk'
+    fixed_slots=set()
+    for tab in ('VasteAVO','VasteBlokken'):
+        if tab in data:
+            for row in data[tab].to_dict('records'):
+                if str(row.get('leerling'))==str(sid):
+                    try:fixed_slots.add((str(row.get('dag')),int(row.get('blok'))))
+                    except (ValueError,TypeError):pass
+    if 'VasteLesmomenten' in data and 'klas' in pupil.index:
+        for row in data['VasteLesmomenten'].to_dict('records'):
+            if str(row.get('klas'))!=str(pupil['klas']):continue
+            try:
+                start=int(row.get('startblok'));count=int(row.get('aantal_blokken'))
+                fixed_slots.update((str(row.get('dag')),b) for b in range(start,start+count))
+            except (ValueError,TypeError):pass
+    # Het bestaande deelrooster is de bron voor bezette leerling-, docent- en lokaalblokken.
+    occupied_student=set();occupied_teacher=set();occupied_room=set()
+    if rooster is not None:
+        for row in rooster.to_dict('records'):
+            day=str(row.get('dag'));block=int(row.get('blok'))
+            if str(row.get('leerling'))==str(sid):occupied_student.add((day,block))
+            if str(row.get('docent','')):occupied_teacher.add((str(row['docent']),day,block))
+            if str(row.get('lokaal','')):occupied_room.add((str(row['lokaal']),day,block))
+    suggestions=[]
+    for teacher in data['Docenten'].to_dict('records'):
+        if vak not in _split(teacher.get('vakken','')):continue
+        available=set(_split(teacher.get('beschikbaar','')))
+        for day in ('Ma','Di','Wo','Do','Vr'):
+            if day in stagedays:continue
+            for first in range(1,5-duration):
+                blocks=range(first,first+duration)
+                if any(f'{day}{b}' not in available for b in blocks):continue
+                if any((day,b) in fixed_slots or (day,b) in occupied_student for b in blocks):continue
+                if any((str(teacher['docent']),day,b) in occupied_teacher for b in blocks):continue
+                candidate_rooms=[room for room in sorted(rooms) if all((room,day,b) not in occupied_room for b in blocks)]
+                if not candidate_rooms:continue
+                suggestions.append(f'{day} blok {first}-{first+duration-1} met {teacher["docent"]} in {candidate_rooms[0]}')
+    if suggestions:
+        return ('Onderzoek '+', '.join(sorted(set(suggestions))[:3])+
+                '; docent-, lokaal- en groepsbezetting nog niet bevestigd')
+    return ('Geen passend kandidaatmoment buiten stage met '+str(duration)+
+            ' aaneengesloten blokken en geschikte lokalen; overleg over maatwerk')
 
 def genereer_maatwerk(data,seconds=20,max_pogingen=30):
     """Return (rooster of None, puzzelpunten DataFrame, meldingen).
@@ -73,5 +123,5 @@ def genereer_maatwerk(data,seconds=20,max_pogingen=30):
     for vak,ids,group in skipped:
         for sid in ids:
             puzzles.append([sid,vak,'Gewenst vak niet geplaatst; capaciteit, stage of beschikbaarheid onderzoeken',
-                            _alternatief(data,sid,vak),'Open - handmatig beoordelen','Gewenst vak'])
+                            _alternatief(data,sid,vak,roster),'Open - handmatig beoordelen','Gewenst vak'])
     return roster,pd.DataFrame(puzzles,columns=COLUMNS),['Maatwerkrooster is gedeeltelijk; onopgeloste vakken zijn expliciet geregistreerd.'],current

@@ -37,8 +37,9 @@ if strict or partial:
   try:
    if strict:
     result,problems=generate_met_vaste_lessen(data,seconds=30)
+    check_data=data
     puzzles=pd.DataFrame(columns=['Leerling','Vak','Probleem','Mogelijk alternatief','Status','Prioriteit'])
-   else:result,puzzles,problems=genereer_maatwerk(data,seconds=15,max_pogingen=30)
+   else:result,puzzles,problems,check_data=genereer_maatwerk(data,seconds=15,max_pogingen=30)
   except Exception as exc:result,puzzles,problems=None,None,[str(exc)]
   elapsed=time.perf_counter()-start
  if result is None:
@@ -47,6 +48,7 @@ if strict or partial:
   st.session_state['pwf_v08_resultaat']=result
   st.session_state['pwf_v09_puzzelpunten']=puzzles
   st.session_state['pwf_v09_mode']='Maatwerk' if partial else 'Volledig'
+  st.session_state['pwf_v09_check_data']=check_data
   st.session_state['pwf_v08_berekeningstijd']=elapsed
 if 'pwf_v08_resultaat' in st.session_state:
  r=st.session_state['pwf_v08_resultaat'];p=st.session_state['pwf_v09_puzzelpunten']

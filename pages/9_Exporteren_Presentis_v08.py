@@ -14,11 +14,14 @@ try:
  data=pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
  for col in ('blokken','max_groep'):data['Vakken'][col]=pd.to_numeric(data['Vakken'][col],errors='raise')
  result=st.session_state['pwf_v08_resultaat']
- issues=pd.concat([audit(result.copy(),data),audit_extra(result.copy(),data)],ignore_index=True).drop_duplicates()
+ check_data=st.session_state.get('pwf_v09_check_data',data)
+ issues=pd.concat([audit(result.copy(),check_data),audit_extra(result.copy(),check_data)],ignore_index=True).drop_duplicates()
 except Exception as exc:st.error(str(exc));st.stop()
 if not issues.empty:
  st.error('Roosterconflicten gevonden: export geblokkeerd.');st.dataframe(issues);st.stop()
 puzzles=st.session_state.get('pwf_v09_puzzelpunten',pd.DataFrame())
+if st.session_state.get('pwf_v09_mode')=='Maatwerk' and 'pwf_v09_puzzelpunten' not in st.session_state:
+ st.error('Maatwerkstatus ontbreekt. Genereer opnieuw.');st.stop()
 if len(puzzles):
  st.warning(f'{len(puzzles)} puzzelpunten. Het rooster is conflictvrij maar onvolledig.')
  st.dataframe(puzzles,hide_index=True,use_container_width=True)

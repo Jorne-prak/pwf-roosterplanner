@@ -238,7 +238,7 @@ def generate(data,seconds=30,maatwerk=False):
   avo_by_student=defaultdict(list)
   avo_by_day=defaultdict(list)
   for rid,(vak,members,candidates) in options.items():
-   if 'AVO' not in vak.upper():continue
+   if text(vak).upper() != 'AVO':continue
    for v,day,b,teacher,room in candidates:
     for sid in members:
      if text(people[sid]['leerjaar'])=='3':

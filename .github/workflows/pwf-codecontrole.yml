@@ -1,0 +1,67 @@
+name: PWF Codecontrole
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntaxcontrole:
+    name: Python syntaxcontrole
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Code ophalen
+        uses: actions/checkout@v4
+
+      - name: Python installeren
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Python bestanden controleren
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          import sys
+
+          excluded = {
+              '.git', '.venv', 'venv',
+              '__pycache__', 'node_modules'
+          }
+
+          files = sorted(
+              p for p in Path('.').rglob('*.py')
+              if not any(part in excluded for part in p.parts)
+          )
+
+          errors = []
+
+          for path in files:
+              try:
+                  ast.parse(
+                      path.read_bytes(),
+                      filename=str(path)
+                  )
+                  print(f'OK: {path}')
+              except (SyntaxError, UnicodeError, ValueError) as exc:
+                  errors.append((path, exc))
+                  print(f'FOUT: {path}: {exc}', file=sys.stderr)
+
+          print(
+              f'Gecontroleerd: {len(files)} '
+              f'Python-bestanden; fouten: {len(errors)}'
+          )
+
+          if not files:
+              print('Geen Python-bestanden gevonden.')
+              sys.exit(1)
+
+          if errors:
+              sys.exit(1)
+          PY

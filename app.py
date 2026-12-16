@@ -12,6 +12,7 @@ PAGES = [
     ("✅ Rooster controleren", "pages/8_Rooster_controleren_v08.py"),
     ("📥 Exporteren naar Presentis", "pages/9_Exporteren_Presentis_v08.py"),
     ("🧪 Regelregister testen", "pages/7_Rooster_genereren_regelregister_TEST.py"),
+    ("🧩 Geïntegreerde engine testen", "pages/7_Rooster_genereren_geintegreerd_TEST.py"),
 ]
 
 missing = [path for _, path in PAGES if not (ROOT / path).is_file()]

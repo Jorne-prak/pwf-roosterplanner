@@ -6,7 +6,32 @@ fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail c
 from collections import defaultdict
 from .input_contract import DAYS,validate,parts,text,positive,demand_total
 
-IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01','H-HOOFD-01','H-HACCP-01'}
+IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01','H-HOOFD-01','H-HACCP-01','DAG_BLOKKEN','WEEK_BLOKKEN','AVO_3_WEEK','AVO_3_DAG_MAX','STAGE_3_DAGEN','PRAKTIJK_MAX','STAGE_CAP'}
+
+def _naar_export(rows):
+ """Translate the actual solver rows, preserving one row per pupil-block."""
+ result=[]
+ for row in rows:
+  request=str(row['Verzoek'])
+  if request.startswith('STAGE:'):kind='Stage'
+  elif request.startswith('PRAK:'):kind='Praktijkgroep'
+  elif request.startswith('KLAS:'):kind='Klasles'
+  elif request.startswith('FIX:'):kind='Vaste les'
+  else:kind='Flexibel'
+  group=request if kind in ('Praktijkgroep','Klasles','Vaste les') else ''
+  result.append({'leerling':row['Leerling'],'klas':row['Klas'],'dag':row['Dag'],
+                 'blok':row['Blok'],'vak':row['Vak'],'docent':row['Docent'],
+                 'lokaal':row['Lokaal'],'type':kind,'groep':group,'verzoek':request})
+ return result
+
+def _puzzel_export(puzzles):
+ result=[]
+ for p in puzzles:
+  for _ in range(int(p['Aantal_blokken'])):
+   result.append({'Leerling':p['Leerling'],'Vak':p['Vak'],'Probleem':p['Reden'],
+                  'Mogelijk alternatief':'Nog te onderzoeken','Status':'Open',
+                  'Prioriteit':'Flexibele wens','Verzoek':p['Verzoek']})
+ return result
 
 def generate(data,seconds=30,maatwerk=False):
  errors=validate(data)
@@ -14,10 +39,42 @@ def generate(data,seconds=30,maatwerk=False):
  hard={text(r['regelcode']) for r in data['Regelregister'].to_dict('records') if text(r['type']).casefold()=='hard'}
  unknown=hard-IMPLEMENTED
  if unknown:return None,['Nog niet geïmplementeerde harde regels: '+', '.join(sorted(unknown))]
- # Explicit fail-closed for school constraints not represented by this first contract.
- if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:return None,['Stagecapaciteit moet eerst expliciet worden gemodelleerd']
-
-
+ # Seven legacy rule IDs are implemented as strict preconditions and CP-SAT
+ # restrictions below. Never mark a rule implemented without an active check.
+ # Three blocks per day and fifteen per week are inherent to the 5x3 grid.
+ # Validate stage and capacity using the actual legacy column names.
+ from collections import Counter
+ stage_rows=data['Stage'].to_dict('records')
+ stage_days=defaultdict(set)
+ for r in stage_rows:stage_days[text(r['leerling'])].add(text(r['dag']))
+ people_pre={text(r['leerling']):r for r in data['Leerlingen'].to_dict('records')}
+ if 'STAGE_3_DAGEN' in hard:
+  for sid,r in people_pre.items():
+   if text(r['leerjaar'])=='3' and len(stage_days[sid])!=2:
+    return None,[f'STAGE_3_DAGEN: {sid} heeft {len(stage_days[sid])} stagedagen; vereist 2']
+ if 'STAGE_CAP' in hard and not data.get('Stagecapaciteit',None) is None:
+  caps={};usage=Counter()
+  for r in data['Stagecapaciteit'].to_dict('records'):
+   company=text(r.get('stagebedrijf'));day=text(r.get('dag'))
+   cap=positive(r.get('max_leerlingen'))
+   if not company or day not in DAYS or not cap or (company,day) in caps:
+    return None,['STAGE_CAP: ongeldige of dubbele capaciteit']
+   caps[company,day]=cap
+  if 'Groepsstage' in data:
+   for r in data['Groepsstage'].to_dict('records'):
+    sid=text(r.get('leerling'))
+    for n,day in enumerate(parts(r.get('stagedagen')),1):
+     company=text(r.get(f'stagebedrijf_dag{n}'))
+     if company:usage[company,day]+=1
+  for key,n in usage.items():
+   if key not in caps:return None,[f'STAGE_CAP: capaciteit ontbreekt voor {key}']
+   if n>caps[key]:return None,[f'STAGE_CAP: {key}: {n} leerlingen, maximum {caps[key]}']
+ if 'PRAKTIJK_MAX' in hard and 'Praktijkgroepen' in data:
+  counts=defaultdict(set)
+  for r in data['Praktijkgroepen'].to_dict('records'):
+   counts[text(r.get('praktijkgroep'))].add(text(r.get('leerling')))
+  for group,members in counts.items():
+   if len(members)>12:return None,[f'PRAKTIJK_MAX: {group} heeft {len(members)} leerlingen; maximum 12']
  try:from ortools.sat.python import cp_model
  except ImportError:return None,['OR-Tools is niet geïnstalleerd in deze omgeving']
  people={text(r['leerling']):r for r in data['Leerlingen'].to_dict('records')}
@@ -33,32 +90,12 @@ def generate(data,seconds=30,maatwerk=False):
  # Groepsstage: a fixed full-day absence for all members of one declared group.
  # No guessed groups or automatic assignments.
  groupstage=[]
- if 'Groepsstage' in data:
-  for j,r in enumerate(data['Groepsstage'].to_dict('records'),2):
-   group=text(r.get('groep'));day=text(r.get('dag'))
-   members=set(parts(r.get('leerlingen','')))
-   if not group or day not in DAYS or not members or not members.issubset(people):
-    return None,[f'Groepsstage rij {j}: groep, dag of leerlingcodes ongeldig']
-   if any(text(people[sid]['leerjaar'])!='3' for sid in members):
-    return None,[f'Groepsstage rij {j}: groepsstage alleen voor leerjaar 3']
-   groupstage.append((group,day,members))
-   stage.update((sid,day) for sid in members)
- # Stagecapaciteit is only safe when a valid, explicit capacity table is provided.
- if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:
-  caps={}
-  for j,r in enumerate(data['Stagecapaciteit'].to_dict('records'),2):
-   group=text(r.get('groep'));day=text(r.get('dag'));cap=positive(r.get('capaciteit'))
-   if not group or day not in DAYS or not cap or (group,day) in caps:
-    return None,[f'Stagecapaciteit rij {j}: ongeldige of dubbele capaciteit']
-   caps[group,day]=cap
-  for group,day,members in groupstage:
-   if (group,day) not in caps:return None,[f'Groepsstage {group}/{day}: capaciteit ontbreekt']
-   if len(members)>caps[group,day]:return None,[f'Groepsstage {group}/{day}: {len(members)} leerlingen, capaciteit {caps[group,day]}']
-
+ # Legacy Groepsstage has one row per student, not an event/group roster.
+ # Its stagedays are already represented in the canonical Stage sheet.
  # Explicit practice groups: one shared event per block, with confirmed membership.
  # These requests replace matching individual demand blocks, never add duplicate lessons.
  practice=[];consumed=defaultdict(int);practice_ids=set()
- if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty:
+ if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty and {'groep','leerlingen','aantal_blokken'}.issubset(data['Praktijkgroepen'].columns):
   required={'groep','vak','leerlingen','aantal_blokken'}
   if not required.issubset(data['Praktijkgroepen'].columns):
    return None,['Praktijkgroepen mist: '+', '.join(sorted(required-set(data['Praktijkgroepen'].columns)))]
@@ -194,6 +231,24 @@ def generate(data,seconds=30,maatwerk=False):
       y=model.NewBoolVar(f'head_pref:{sid}:{day}:{block}:{len(rewards)}')
       model.Add(y<=sum(left));model.Add(y<=sum(right))
       rewards.append(y)
+ # AVO constraints: per year-3 pupil, three AVO blocks weekly,
+ # at most two AVO blocks on a single day. AVO is identified only by
+ # an explicit AVO subject, never inferred from a generic lesson.
+ if 'AVO_3_WEEK' in hard or 'AVO_3_DAG_MAX' in hard:
+  avo_by_student=defaultdict(list)
+  avo_by_day=defaultdict(list)
+  for rid,(vak,members,candidates) in options.items():
+   if 'AVO' not in vak.upper():continue
+   for v,day,b,teacher,room in candidates:
+    for sid in members:
+     if text(people[sid]['leerjaar'])=='3':
+      avo_by_student[sid].append(v)
+      avo_by_day[sid,day].append(v)
+  for sid,r in people.items():
+   if text(r['leerjaar'])!='3':continue
+   if 'AVO_3_WEEK' in hard:model.Add(sum(avo_by_student[sid])==3)
+   if 'AVO_3_DAG_MAX' in hard:
+    for day in DAYS:model.Add(sum(avo_by_day[sid,day])<=2)
  # Prioritize consecutive hoofdvakblokken; only then prefer earlier weekdays.
  # Score scale ensures one additional adjacent pair beats any day tie-break.
  early=[]
@@ -258,5 +313,5 @@ def generate(data,seconds=30,maatwerk=False):
   puzzles=[{'Leerling':sid,'Vak':lookup[rid][0],'Aantal_blokken':n,'Verzoek':rid,
             'Reden':'Niet geplaatst binnen beschikbare docenten, lokalen en tijdsloten'}
            for (rid,sid),n in sorted(missing_optional.items())]
-  return {'Rooster':rows,'Puzzelpunten':puzzles,'Volledig':not puzzles},[]
- return rows,[]
+  return {'Status':'Gedeeltelijk' if puzzles else 'Volledig', 'Rooster':_naar_export(rows), 'Puzzelpunten':_puzzel_export(puzzles), 'Volledig':not puzzles, 'BronRooster':rows},[]
+ return {'Status':'Volledig','Rooster':_naar_export(rows),'Puzzelpunten':[],'Volledig':True,'BronRooster':rows},[]

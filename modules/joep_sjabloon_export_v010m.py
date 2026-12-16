@@ -5,8 +5,8 @@ Only explicitly mapped cells are touched. A full independent audit is mandatory.
 from io import BytesIO
 from copy import copy
 from openpyxl import load_workbook
-from joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
-from joep_niet_kolom_v010l import maak_niet_overzicht
+from .joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
+from .joep_niet_kolom_v010l import maak_niet_overzicht
 
 
 def _check_audit(audit):

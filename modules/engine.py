@@ -6,7 +6,7 @@ fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail c
 from collections import defaultdict
 from .input_contract import DAYS,validate,parts,text,positive,demand_total
 
-IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01'}
+IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01'}
 
 def generate(data,seconds=30):
  errors=validate(data)
@@ -15,7 +15,6 @@ def generate(data,seconds=30):
  unknown=hard-IMPLEMENTED
  if unknown:return None,['Nog niet geïmplementeerde harde regels: '+', '.join(sorted(unknown))]
  # Explicit fail-closed for school constraints not represented by this first contract.
- if 'Groepsstage' in data and not data['Groepsstage'].empty:return None,['Groepsstage moet eerst expliciet worden gemodelleerd']
  if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:return None,['Stagecapaciteit moet eerst expliciet worden gemodelleerd']
  if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty:return None,['Praktijkgroepen moeten eerst expliciet worden gemodelleerd']
  try:from ortools.sat.python import cp_model
@@ -30,6 +29,31 @@ def generate(data,seconds=30):
  for r in data['Lokaalregels'].to_dict('records'):
   if text(r['toegestaan']).casefold() in ('ja','yes','true','1'):allowed[text(r['vak'])].add(text(r['lokaal']))
  stage={(text(r['leerling']),text(r['dag'])) for r in data['Stage'].to_dict('records')}
+ # Groepsstage: a fixed full-day absence for all members of one declared group.
+ # No guessed groups or automatic assignments.
+ groupstage=[]
+ if 'Groepsstage' in data:
+  for j,r in enumerate(data['Groepsstage'].to_dict('records'),2):
+   group=text(r.get('groep'));day=text(r.get('dag'))
+   members=set(parts(r.get('leerlingen','')))
+   if not group or day not in DAYS or not members or not members.issubset(people):
+    return None,[f'Groepsstage rij {j}: groep, dag of leerlingcodes ongeldig']
+   if any(text(people[sid]['leerjaar'])!='3' for sid in members):
+    return None,[f'Groepsstage rij {j}: groepsstage alleen voor leerjaar 3']
+   groupstage.append((group,day,members))
+   stage.update((sid,day) for sid in members)
+ # Stagecapaciteit is only safe when a valid, explicit capacity table is provided.
+ if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:
+  caps={}
+  for j,r in enumerate(data['Stagecapaciteit'].to_dict('records'),2):
+   group=text(r.get('groep'));day=text(r.get('dag'));cap=positive(r.get('capaciteit'))
+   if not group or day not in DAYS or not cap or (group,day) in caps:
+    return None,[f'Stagecapaciteit rij {j}: ongeldige of dubbele capaciteit']
+   caps[group,day]=cap
+  for group,day,members in groupstage:
+   if (group,day) not in caps:return None,[f'Groepsstage {group}/{day}: capaciteit ontbreekt']
+   if len(members)>caps[group,day]:return None,[f'Groepsstage {group}/{day}: {len(members)} leerlingen, capaciteit {caps[group,day]}']
+
  # Shared class lesson requests are one event for the full class.
  requests=[]
  for r in data['Lesbehoefte'].to_dict('records'):
@@ -39,6 +63,13 @@ def generate(data,seconds=30):
   klass=text(r['klas']);vak=text(r['vak']);count=positive(r['aantal_blokken'])
   if not classes[klass]:return None,[f'Klassenlessen: onbekende/lege klas {klass}']
   for i in range(count):requests.append((f'KLAS:{klass}:{vak}:{i}',vak,set(classes[klass]),None))
+ # Gezamenlijke AVO leerjaar 3 is een gedeeld lesverzoek per klas.
+ # Het aantal is expliciet in Klassenlessen, nooit impliciet toegevoegd.
+ for klass,members in classes.items():
+  if members and all(text(people[sid]['leerjaar'])=='3' for sid in members):
+   avo=[r for r in data['Klassenlessen'].to_dict('records') if text(r['klas'])==klass and text(r['vak']).casefold()=='avo']
+   if len(avo)!=1 or positive(avo[0]['aantal_blokken'])!=3:
+    return None,[f'Klas {klass}: precies 3 gezamenlijke AVO-blokken in Klassenlessen verplicht']
  fixed=[]
  for j,r in enumerate(data['VasteLesmomenten'].to_dict('records')):
   klass=text(r['klas']);vak=text(r['vak']);day=text(r['dag']);start=positive(r['startblok']);length=positive(r['aantal_blokken'])
@@ -99,4 +130,10 @@ def generate(data,seconds=30):
     break
  # All requests were mandatory; any missing event is a hard error.
  if len({r['Verzoek'] for r in rows})!=len(requests):return None,['Interne fout: niet alle lesverzoeken geplaatst']
+ # Stage entries are not solver requests; include them separately in the output.
+ for group,day,members in groupstage:
+  for sid in sorted(members):
+   for block in (1,2,3):
+    rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),'Dag':day,'Blok':block,
+                 'Vak':'Groepsstage','Docent':'','Lokaal':'','Verzoek':f'STAGE:{group}:{day}:{block}'})
  return rows,[]

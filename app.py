@@ -6,7 +6,9 @@ De nieuwe modules/engine.py wordt hier bewust NIET als vervanging gebruikt.
 from pathlib import Path
 import streamlit as st
 
-st.set_page_config(page_title="PWF Roosterplanner", page_icon="📅", layout="wide")
+st.set_page_config(page_title="JOEP | Jouw Onderwijs Efficiënt Plannen", page_icon="📅", layout="wide")
+from joep_theme import apply_theme
+apply_theme()
 ROOT = Path(__file__).resolve().parent
 
 # Functionele v0.9-route, met bestaande bestandsnamen en sessiesleutels.

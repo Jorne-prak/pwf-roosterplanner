@@ -1,5 +1,5 @@
 """JOEP 0.10J: explicit engine-result adapter, without altering scheduling logic."""
-from joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
+from .joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
 
 
 def maak_exportresultaat(engine_uitkomst, *, controle_ok=False, harde_conflicten=None):

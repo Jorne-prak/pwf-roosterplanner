@@ -2,7 +2,7 @@
 
 This is a strict boundary: the existing 0.10H engine and legacy export remain unchanged.
 """
-from joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
+from .joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
 
 
 def inspecteer_engine_uitvoer(uitkomst):

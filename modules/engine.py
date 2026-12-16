@@ -6,7 +6,7 @@ fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail c
 from collections import defaultdict
 from .input_contract import DAYS,validate,parts,text,positive,demand_total
 
-IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01'}
+IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01','H-HOOFD-01','H-HACCP-01'}
 
 def generate(data,seconds=30):
  errors=validate(data)
@@ -16,7 +16,7 @@ def generate(data,seconds=30):
  if unknown:return None,['Nog niet geïmplementeerde harde regels: '+', '.join(sorted(unknown))]
  # Explicit fail-closed for school constraints not represented by this first contract.
  if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:return None,['Stagecapaciteit moet eerst expliciet worden gemodelleerd']
- if 'Hoofdvakken' in data and not data['Hoofdvakken'].empty:return None,['Hoofdvakken: twee blokken en voorkeur voor aaneengesloten plaatsing nog niet geïmplementeerd']
+
 
  try:from ortools.sat.python import cp_model
  except ImportError:return None,['OR-Tools is niet geïnstalleerd in deze omgeving']
@@ -79,6 +79,25 @@ def generate(data,seconds=30):
  for key,count in consumed.items():
   if count>demand[key]:return None,[f'Praktijkgroep vraagt {count} blokken voor {key}, maar lesbehoefte is {demand[key]}']
  if len(demand)!=len(data['Lesbehoefte']):return None,['Dubbele leerling-vakregels: voeg blokken samen in een enkele rij Lesbehoefte']
+ # Hoofdvakken are declared explicitly, not guessed from ordinary choices.
+ # Their two blocks MUST already exist in Lesbehoefte; no silent extra lessons.
+ hoofd=[]
+ if 'Hoofdvakken' in data and not data['Hoofdvakken'].empty:
+  required={'leerling','vak'}
+  if not required.issubset(data['Hoofdvakken'].columns):
+   return None,['Hoofdvakken mist kolommen: leerling, vak']
+  seen=set()
+  for j,r in enumerate(data['Hoofdvakken'].to_dict('records'),2):
+   sid=text(r['leerling']);vak=text(r['vak'])
+   if not sid or not vak or sid not in people or vak not in subjects:
+    return None,[f'Hoofdvakken rij {j}: onbekende leerling of vak']
+   if sid in seen:return None,[f'{sid}: maximaal een hoofdvak']
+   seen.add(sid)
+   if demand[sid,vak]!=2 or consumed[sid,vak]:
+    return None,[f'{sid}: hoofdvak {vak} vereist exact 2 afzonderlijke lesblokken in Lesbehoefte']
+   if vak.casefold()=='horeca' and demand[sid,'HACCP']<1:
+    return None,[f'{sid}: hoofdvak Horeca vereist HACCP in Lesbehoefte']
+   hoofd.append((sid,vak))
  # Shared class lesson requests are one event for the full class.
  requests=list(practice)
  for r in data['Lesbehoefte'].to_dict('records'):
@@ -146,6 +165,25 @@ def generate(data,seconds=30):
       choices.append(y)
   if not choices:return None,[f'ORGB voor {group}: geen dag met drie aaneengesloten blokken']
   model.Add(sum(choices)==1)
+ # Soft preference: consecutive blocks on the same day. Splitting is legal.
+ # Only pair actual individual head-subject requests for the same pupil.
+ rewards=[]
+ for sid,vak in hoofd:
+  ids=[rid for rid,(v,m,c) in options.items() if v==vak and m=={sid} and rid.startswith(f'{sid}:{vak}:')]
+  if len(ids)!=2:return None,[f'{sid}: hoofdvak {vak} kon niet als twee individuele verzoeken worden gevonden']
+  first,second=(options[i][2] for i in ids)
+  for day in DAYS:
+   for block in (1,2):
+    a=[x for x,d,b,t,r in first if d==day and b==block]
+    b=[x for x,d,bb,t,r in second if d==day and bb==block+1]
+    c=[x for x,d,bb,t,r in first if d==day and bb==block+1]
+    d=[x for x,dd,bb,t,r in second if dd==day and bb==block]
+    for left,right in ((a,b),(c,d)):
+     if left and right:
+      y=model.NewBoolVar(f'head_pref:{sid}:{day}:{block}:{len(rewards)}')
+      model.Add(y<=sum(left));model.Add(y<=sum(right))
+      rewards.append(y)
+ if rewards:model.Maximize(sum(rewards))
  solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(1,int(seconds));solver.parameters.num_search_workers=4
  status=solver.Solve(model)
  if status not in (cp_model.OPTIMAL,cp_model.FEASIBLE):return None,[f'Geen volledig rooster gevonden (CP-SAT status {solver.StatusName(status)})']

@@ -1,56 +1,86 @@
-"""Fail-closed register bridge for PWF v0.9.
-Reads only the Excel register; never substitutes legacy Roosterregels.
+"""PWF v0.9: controle van regelregister voor de aparte test-engine.
+
+Kleine correctie: H-K12-01 accepteert equivalente Nederlandse formuleringen,
+maar wordt niet stilzwijgend als geldig aangenomen. Onbekende harde regels
+blijven een blokkade. Dit is GEEN volledige dynamische regelengine.
 """
 from collections import Counter
+import re
 
-class RegelregisterFout(ValueError):pass
+class RegelregisterFout(ValueError):
+    pass
 
-RULES={'H-ORGB-01':('orgb','3','aaneengesloten'),
-       'H-K12-01':('klas','1','2'),
-       'H-VAK-01':('1','lesblok'),
-       'H-HOOFD-01':('2','blok')}
+VERPLICHT = {'H-ORGB-01', 'H-K12-01', 'H-VAK-01', 'H-HOOFD-01'}
+
+def _norm(text):
+    return ' '.join(re.sub(r'[^\w]+', ' ', str(text).casefold()).split())
+
+def _herken(code, text):
+    t = _norm(text)
+    if code == 'H-K12-01':
+        # Accepteert bijvoorbeeld 'Leerjaar 1 en 2 volgen uitsluitend
+        # gezamenlijk klassenonderwijs; geen individuele keuzes'.
+        doelgroep = bool(re.search(r'\b(klas|klassen|leerjaar)\b', t)) and bool(re.search(r'\b1\b', t)) and bool(re.search(r'\b2\b', t))
+        samen = any(x in t for x in ('gezamenlijk', 'eigen vaste klas', 'eigen klas', 'vaste klassen', 'klassikaal', 'klassenonderwijs'))
+        geen_keuze = any(x in t for x in ('geen individuele', 'zonder individuele', 'geen vakkeuze', 'geen keuze', 'geen individuele vakken'))
+        return doelgroep and samen and geen_keuze
+    if code == 'H-ORGB-01':
+        return all(x in t for x in ('orgb', '3', 'aaneengesloten', 'docent', 'lokaal'))
+    if code == 'H-VAK-01':
+        return bool(re.search(r'\b1\b', t)) and 'blok' in t
+    if code == 'H-HOOFD-01':
+        return bool(re.search(r'\b2\b', t)) and 'blok' in t
+    return False
 
 def lees_regels(data):
-    if 'Regelregister' not in data:raise RegelregisterFout('Tabblad Regelregister ontbreekt.')
-    df=data['Regelregister'].fillna('')
-    columns=list(df.columns)
-    idcol=next((x for x in ('Regel-ID','Regelcode','Regelcode / ID') if x in columns),None)
-    if idcol is None:raise RegelregisterFout('Regelregister mist Regel-ID.')
-    description=next((x for x in ('Regel / afspraak','Omschrijving','Regel') if x in columns),None)
-    if description is None:raise RegelregisterFout('Regelregister mist een omschrijvingskolom.')
-    ids=[str(x).strip() for x in df[idcol] if str(x).strip()]
-    dup=[x for x,n in Counter(ids).items() if n>1]
-    if dup:raise RegelregisterFout('Dubbele regelcodes: '+', '.join(dup))
-    rules={str(r[idcol]).strip():str(r[description]).strip() for r in df.to_dict('records') if str(r[idcol]).strip()}
-    for code,words in RULES.items():
-        if code not in rules:raise RegelregisterFout('Harde regel ontbreekt: '+code)
-        text=rules[code].casefold()
-        if not all(word in text for word in words):raise RegelregisterFout(f'{code}: regelinhoud is gewijzigd; handmatige controle nodig.')
+    if 'Regelregister' not in data:
+        raise RegelregisterFout('Tabblad Regelregister ontbreekt.')
+    df = data['Regelregister'].fillna('')
+    idcol = next((c for c in ('Regel-ID','Regelcode','Regelcode / ID') if c in df.columns), None)
+    desc = next((c for c in ('Regel / afspraak','Omschrijving','Regel') if c in df.columns), None)
+    if not idcol or not desc:
+        raise RegelregisterFout('Regelregister mist Regel-ID of omschrijving.')
+    ids = [str(v).strip() for v in df[idcol] if str(v).strip()]
+    duplicate = [k for k,n in Counter(ids).items() if n > 1]
+    if duplicate:
+        raise RegelregisterFout('Dubbele regelcodes: ' + ', '.join(duplicate))
+    rules = {str(r[idcol]).strip(): str(r[desc]).strip() for r in df.to_dict('records') if str(r[idcol]).strip()}
+    for code in sorted(VERPLICHT):
+        if code not in rules:
+            raise RegelregisterFout('Harde regel ontbreekt: ' + code)
+        if not _herken(code, rules[code]):
+            raise RegelregisterFout(f'{code}: regelinhoud niet herkend; handmatige controle nodig.')
     return rules
 
 def controleer_invoer(data):
-    rules=lees_regels(data)
-    errors=[]
-    pupils=data['Leerlingen']
-    if 'klas' not in pupils or 'leerjaar' not in pupils:errors.append('Leerlingen mist klas/leerjaar.')
+    lees_regels(data)
+    fouten = []
+    if 'Leerlingen' not in data:
+        return ['Tabblad Leerlingen ontbreekt.']
+    pupils = data['Leerlingen']
+    if not {'leerling','klas','leerjaar'}.issubset(pupils.columns):
+        fouten.append('Leerlingen mist leerling, klas of leerjaar.')
     else:
         for r in pupils.to_dict('records'):
-            year=str(r['leerjaar']).strip()
+            year = str(r['leerjaar']).strip()
             if year in ('1','2') and str(r.get('vakken','')).strip():
-                errors.append(f"{r['leerling']}: klas 1/2 mag geen individuele vakkeuzes hebben.")
+                fouten.append(f"{r['leerling']}: klas 1/2 mag geen individuele vakkeuzes hebben.")
     if 'Lesblokbehoefte' in data:
-        needs=data['Lesblokbehoefte']
+        needs = data['Lesblokbehoefte']
         if not {'Leerlingcode','Roostervak','Aantal lesblokken'}.issubset(needs.columns):
-            errors.append('Lesblokbehoefte mist verplichte kolommen.')
+            fouten.append('Lesblokbehoefte mist verplichte kolommen.')
         elif any(not str(r['Roostervak']).strip() for r in needs.to_dict('records')):
-            errors.append('Niet alle vakcodes in Lesblokbehoefte zijn gekoppeld.')
-        else:
-            errors.append('Lesblokbehoefte is nog niet geïntegreerd in de solver: roosterberekening geblokkeerd om verlies van lesblokken te voorkomen.')
+            fouten.append('Niet alle vakcodes in Lesblokbehoefte zijn gekoppeld.')
+        # Nog niet geïmplementeerd: altijd blokkeren als er lesblokbehoeften zijn.
+        if not needs.empty:
+            fouten.append('Lesblokbehoefte is nog niet geïntegreerd in de solver: roosterberekening geblokkeerd om verlies van lesblokken te voorkomen.')
     if 'VasteLesmomenten' in data:
-        fixed=data['VasteLesmomenten']
-        for n,r in enumerate(fixed.to_dict('records'),2):
-            if str(r.get('vak','')).strip().casefold()=='orgb':
-                try:duration=int(r['aantal_blokken']);start=int(r['startblok'])
-                except (TypeError,ValueError):duration=0;start=0
-                if duration!=3 or start!=1:errors.append(f'VasteLesmomenten rij {n}: ORGB moet blok 1-3 op dezelfde dag gebruiken.')
-    return errors
+        for n,r in enumerate(data['VasteLesmomenten'].to_dict('records'), 2):
+            if str(r.get('vak','')).strip().casefold() == 'orgb':
+                try:
+                    duration = int(r['aantal_blokken']); start = int(r['startblok'])
+                except (TypeError,ValueError):
+                    duration = start = 0
+                if duration != 3 or start != 1:
+                    fouten.append(f'VasteLesmomenten rij {n}: ORGB moet blok 1-3 op dezelfde dag gebruiken.')
+    return list(dict.fromkeys(fouten))

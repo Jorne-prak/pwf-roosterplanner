@@ -8,7 +8,7 @@ from .input_contract import DAYS,validate,parts,text,positive,demand_total
 
 IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01','H-HOOFD-01','H-HACCP-01'}
 
-def generate(data,seconds=30):
+def generate(data,seconds=30,maatwerk=False):
  errors=validate(data)
  if errors:return None,errors
  hard={text(r['regelcode']) for r in data['Regelregister'].to_dict('records') if text(r['type']).casefold()=='hard'}
@@ -124,6 +124,14 @@ def generate(data,seconds=30):
  requests.extend(fixed)
  if len({r[0] for r in requests})!=len(requests):return None,['Dubbele lesverzoeken: combineer dubbele rijen in Lesbehoefte']
  model=cp_model.CpModel();options={};student_use=defaultdict(list);teacher_use=defaultdict(list);room_use=defaultdict(list)
+ optional=set();placed=[]
+ if maatwerk:
+  # Only ordinary individual requests may become puzzle points.
+  # Fixed, shared, practice, ORGB, HACCP and hoofdvak requests stay mandatory.
+  hoofd_keys=set(hoofd)
+  optional={rid for rid,vak,members,forced in requests if len(members)==1 and not forced
+            and not rid.startswith(('FIX:','KLAS:','PRAK:')) and vak.upper() not in ('ORGB','HACCP')
+            and (next(iter(members)),vak) not in hoofd_keys}
  for rid,vak,members,forced in requests:
   candidates=[]
   for day in DAYS:
@@ -138,9 +146,12 @@ def generate(data,seconds=30):
       candidates.append((v,day,b,teacher,room))
       for sid in members:student_use[(sid,day,b)].append(v)
       teacher_use[(teacher,day,b)].append(v);room_use[(room,day,b)].append(v)
-  if not candidates:return None,[f'Geen geldige plaatsing voor {rid} (docent, lokaal, stage of capaciteit)']
+  if not candidates and rid not in optional:return None,[f'Geen geldige plaatsing voor {rid} (docent, lokaal, stage of capaciteit)']
   options[rid]=(vak,members,candidates)
-  model.Add(sum(x[0] for x in candidates)==1)
+  if rid in optional:
+   model.Add(sum(x[0] for x in candidates)<=1)
+   placed.extend(x[0] for x in candidates)
+  else:model.Add(sum(x[0] for x in candidates)==1)
  for use in (student_use,teacher_use,room_use):
   for variables in use.values():model.Add(sum(variables)<=1)
  # ORGB: exact three consecutive periods on one day, same teacher and room.
@@ -190,7 +201,11 @@ def generate(data,seconds=30):
  for rid,(vak,members,candidates) in options.items():
   for v,day,b,teacher,room in candidates:
    early.append((4-day_rank[day])*v)
- if rewards:model.Maximize((len(requests)*5+1)*sum(rewards)+sum(early))
+ if maatwerk:
+  # Placement dominates all soft preferences.
+  tie=(len(requests)*5+1)*sum(rewards)+sum(early) if rewards else sum(early)
+  model.Maximize((len(requests)*1000+1)*sum(placed)+tie)
+ elif rewards:model.Maximize((len(requests)*5+1)*sum(rewards)+sum(early))
  elif early:model.Maximize(sum(early))
  solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(1,int(seconds));solver.parameters.num_search_workers=4
  status=solver.Solve(model)
@@ -213,7 +228,13 @@ def generate(data,seconds=30):
  from collections import Counter
  expected=Counter((rid,sid) for rid,vak,members,forced in requests for sid in members)
  actual=Counter((r['Verzoek'],r['Leerling']) for r in rows if not str(r['Verzoek']).startswith('STAGE:'))
- if expected!=actual:
+ missing_optional=expected-actual
+ if maatwerk:
+  required=Counter((rid,sid) for rid,vak,members,forced in requests if rid not in optional for sid in members)
+  if required-actual:return None,['Verplichte lessen ontbreken: geen gedeeltelijk rooster vrijgegeven']
+  if actual-expected:return None,['Onverwachte roosterregels: geen gedeeltelijk rooster vrijgegeven']
+  missing_optional=Counter({key:n for key,n in missing_optional.items() if key[0] in optional})
+ if expected!=actual and not maatwerk:
   missing=expected-actual;extra=actual-expected
   details=[]
   if missing:details.append(f'{sum(missing.values())} ontbrekende leerlinglesblokken')
@@ -232,4 +253,10 @@ def generate(data,seconds=30):
   if any(len(requests)>1 for requests in busy.values()):
    return None,[f'Roostercontrole afgekeurd: dubbel geboekte {resource.lower()}']
 
+ if maatwerk:
+  lookup={rid:(vak,members) for rid,vak,members,forced in requests}
+  puzzles=[{'Leerling':sid,'Vak':lookup[rid][0],'Aantal_blokken':n,'Verzoek':rid,
+            'Reden':'Niet geplaatst binnen beschikbare docenten, lokalen en tijdsloten'}
+           for (rid,sid),n in sorted(missing_optional.items())]
+  return {'Rooster':rows,'Puzzelpunten':puzzles,'Volledig':not puzzles},[]
  return rows,[]

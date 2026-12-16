@@ -1,10 +1,102 @@
-"""Single public entrypoint, fail closed until all school rules are implemented."""
-from .input_contract import validate,demand_total
+"""PWF 0.10B: one CP-SAT entrypoint for canonical inputs.
+
+Limited first integration: strict validation; indiv. lessons, shared class lessons,
+fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail closed.
+"""
+from collections import defaultdict
+from .input_contract import DAYS,validate,parts,text,positive,demand_total
+
+IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01'}
 
 def generate(data,seconds=30):
-    issues=validate(data)
-    if issues:return None,issues
-    total=demand_total(data)
-    return None,[f'{total} gevraagde leerlinglesblokken herkend. Geen rooster vrijgegeven: '
-                 'klas-AVO, stagecapaciteit, groepslessen, ORGB, vaste lesmomenten en docenten/lokalen '
-                 'moeten eerst gezamenlijk in CP-SAT worden afgedwongen.']
+ errors=validate(data)
+ if errors:return None,errors
+ hard={text(r['regelcode']) for r in data['Regelregister'].to_dict('records') if text(r['type']).casefold()=='hard'}
+ unknown=hard-IMPLEMENTED
+ if unknown:return None,['Nog niet geïmplementeerde harde regels: '+', '.join(sorted(unknown))]
+ # Explicit fail-closed for school constraints not represented by this first contract.
+ if 'Groepsstage' in data and not data['Groepsstage'].empty:return None,['Groepsstage moet eerst expliciet worden gemodelleerd']
+ if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:return None,['Stagecapaciteit moet eerst expliciet worden gemodelleerd']
+ if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty:return None,['Praktijkgroepen moeten eerst expliciet worden gemodelleerd']
+ try:from ortools.sat.python import cp_model
+ except ImportError:return None,['OR-Tools is niet geïnstalleerd in deze omgeving']
+ people={text(r['leerling']):r for r in data['Leerlingen'].to_dict('records')}
+ classes=defaultdict(set)
+ for sid,r in people.items():classes[text(r['klas'])].add(sid)
+ subjects={text(r['vak']):positive(r['max_groep']) for r in data['Vakken'].to_dict('records')}
+ teachers={text(r['docent']):r for r in data['Docenten'].to_dict('records')}
+ rooms={text(r['lokaal']) for r in data['Lokalen'].to_dict('records')}
+ allowed=defaultdict(set)
+ for r in data['Lokaalregels'].to_dict('records'):
+  if text(r['toegestaan']).casefold() in ('ja','yes','true','1'):allowed[text(r['vak'])].add(text(r['lokaal']))
+ stage={(text(r['leerling']),text(r['dag'])) for r in data['Stage'].to_dict('records')}
+ # Shared class lesson requests are one event for the full class.
+ requests=[]
+ for r in data['Lesbehoefte'].to_dict('records'):
+  sid=text(r['leerling']);vak=text(r['vak']);count=positive(r['aantal_blokken'])
+  for i in range(count):requests.append((f'{sid}:{vak}:{i}',vak,{sid},None))
+ for r in data['Klassenlessen'].to_dict('records'):
+  klass=text(r['klas']);vak=text(r['vak']);count=positive(r['aantal_blokken'])
+  if not classes[klass]:return None,[f'Klassenlessen: onbekende/lege klas {klass}']
+  for i in range(count):requests.append((f'KLAS:{klass}:{vak}:{i}',vak,set(classes[klass]),None))
+ fixed=[]
+ for j,r in enumerate(data['VasteLesmomenten'].to_dict('records')):
+  klass=text(r['klas']);vak=text(r['vak']);day=text(r['dag']);start=positive(r['startblok']);length=positive(r['aantal_blokken'])
+  if not classes[klass]:return None,[f'VasteLesmomenten: lege klas {klass}']
+  for b in range(start,start+length):
+   fixed.append((f'FIX:{j}:{b}',vak,set(classes[klass]),(day,b,text(r['docent']),text(r['lokaal']))))
+ requests.extend(fixed)
+ model=cp_model.CpModel();options={};student_use=defaultdict(list);teacher_use=defaultdict(list);room_use=defaultdict(list)
+ for rid,vak,members,forced in requests:
+  candidates=[]
+  for day in DAYS:
+   if any((sid,day) in stage for sid in members):continue
+   for b in (1,2,3):
+    for teacher,profile in teachers.items():
+     if vak not in parts(profile['vakken']) or f'{day}{b}' not in parts(profile['beschikbaar']):continue
+     for room in allowed[vak]:
+      if forced and (day,b,teacher,room)!=forced:continue
+      if len(members)>subjects[vak]:continue
+      v=model.NewBoolVar(f'{rid}:{day}{b}:{teacher}:{room}')
+      candidates.append((v,day,b,teacher,room))
+      for sid in members:student_use[(sid,day,b)].append(v)
+      teacher_use[(teacher,day,b)].append(v);room_use[(room,day,b)].append(v)
+  if not candidates:return None,[f'Geen geldige plaatsing voor {rid} (docent, lokaal, stage of capaciteit)']
+  options[rid]=(vak,members,candidates)
+  model.Add(sum(x[0] for x in candidates)==1)
+ for use in (student_use,teacher_use,room_use):
+  for variables in use.values():model.Add(sum(variables)<=1)
+ # ORGB: exact three consecutive periods on one day, same teacher and room.
+ orgb=defaultdict(list)
+ for rid,(vak,members,candidates) in options.items():
+  if vak.casefold()=='orgb' and not rid.startswith('FIX:'):
+   orgb[tuple(sorted(members))].append(rid)
+ for group,ids in orgb.items():
+  if len(ids)!=3:return None,[f'ORGB voor {group}: precies 3 blokken nodig; ontvangen {len(ids)}']
+  choices=[]
+  for day in DAYS:
+   for teacher in teachers:
+    for room in allowed['ORGB'] if 'ORGB' in allowed else []:
+     selected=[]
+     for b in (1,2,3):
+      relevant=[v for rid in ids for v,d,block,t,r in options[rid][2] if (d,block,t,r)==(day,b,teacher,room)]
+      if not relevant:break
+      selected.append(relevant)
+     if len(selected)==3:
+      y=model.NewBoolVar(f'orgb:{group}:{day}:{teacher}:{room}')
+      for arr in selected:model.Add(sum(arr)>=y)
+      choices.append(y)
+  if not choices:return None,[f'ORGB voor {group}: geen dag met drie aaneengesloten blokken']
+  model.Add(sum(choices)==1)
+ solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(1,int(seconds));solver.parameters.num_search_workers=4
+ status=solver.Solve(model)
+ if status not in (cp_model.OPTIMAL,cp_model.FEASIBLE):return None,[f'Geen volledig rooster gevonden (CP-SAT status {solver.StatusName(status)})']
+ rows=[]
+ for rid,(vak,members,candidates) in options.items():
+  for v,day,b,teacher,room in candidates:
+   if solver.Value(v):
+    for sid in sorted(members):rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),'Dag':day,'Blok':b,'Vak':vak,'Docent':teacher,'Lokaal':room,'Verzoek':rid})
+    break
+ # All requests were mandatory; any missing event is a hard error.
+ if len({r['Verzoek'] for r in rows})!=len(requests):return None,['Interne fout: niet alle lesverzoeken geplaatst']
+ return rows,[]

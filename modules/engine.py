@@ -183,7 +183,15 @@ def generate(data,seconds=30):
       y=model.NewBoolVar(f'head_pref:{sid}:{day}:{block}:{len(rewards)}')
       model.Add(y<=sum(left));model.Add(y<=sum(right))
       rewards.append(y)
- if rewards:model.Maximize(sum(rewards))
+ # Prioritize consecutive hoofdvakblokken; only then prefer earlier weekdays.
+ # Score scale ensures one additional adjacent pair beats any day tie-break.
+ early=[]
+ day_rank={day:i for i,day in enumerate(DAYS)}
+ for rid,(vak,members,candidates) in options.items():
+  for v,day,b,teacher,room in candidates:
+   early.append((4-day_rank[day])*v)
+ if rewards:model.Maximize((len(requests)*5+1)*sum(rewards)+sum(early))
+ elif early:model.Maximize(sum(early))
  solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(1,int(seconds));solver.parameters.num_search_workers=4
  status=solver.Solve(model)
  if status not in (cp_model.OPTIMAL,cp_model.FEASIBLE):return None,[f'Geen volledig rooster gevonden (CP-SAT status {solver.StatusName(status)})']
@@ -194,11 +202,29 @@ def generate(data,seconds=30):
     for sid in sorted(members):rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),'Dag':day,'Blok':b,'Vak':vak,'Docent':teacher,'Lokaal':room,'Verzoek':rid})
     break
  # All requests were mandatory; any missing event is a hard error.
- if len({r['Verzoek'] for r in rows})!=len(requests):return None,['Interne fout: niet alle lesverzoeken geplaatst']
  # Stage entries are not solver requests; include them separately in the output.
  for group,day,members in groupstage:
   for sid in sorted(members):
    for block in (1,2,3):
     rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),'Dag':day,'Blok':block,
                  'Vak':'Groepsstage','Docent':'','Lokaal':'','Verzoek':f'STAGE:{group}:{day}:{block}'})
+ # Release gate: each mandatory request exactly once per intended pupil.
+ # Shared class and practice requests generate several rows but one event.
+ from collections import Counter
+ expected=Counter((rid,sid) for rid,vak,members,forced in requests for sid in members)
+ actual=Counter((r['Verzoek'],r['Leerling']) for r in rows if not str(r['Verzoek']).startswith('STAGE:'))
+ if expected!=actual:
+  missing=expected-actual;extra=actual-expected
+  details=[]
+  if missing:details.append(f'{sum(missing.values())} ontbrekende leerlinglesblokken')
+  if extra:details.append(f'{sum(extra.values())} dubbele/onverwachte leerlinglesblokken')
+  return None,['Roostercontrole afgekeurd: '+', '.join(details)]
+ # Detect unexpected double booking, including fixed stage days.
+ occupancy=Counter((r['Leerling'],r['Dag'],r['Blok']) for r in rows)
+ if any(n>1 for n in occupancy.values()):return None,['Roostercontrole afgekeurd: leerling heeft overlappende lessen']
+ # Validate teacher and room uniqueness independently from the solver.
+ for resource in ('Docent','Lokaal'):
+  busy=Counter((r[resource],r['Dag'],r['Blok']) for r in rows if r[resource])
+  if any(n>1 for n in busy.values()):return None,[f'Roostercontrole afgekeurd: dubbel geboekte {resource.lower()}']
+
  return rows,[]

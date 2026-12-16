@@ -15,12 +15,13 @@ VERPLICHT = {'H-ORGB-01', 'H-K12-01', 'H-VAK-01', 'H-HOOFD-01'}
 def _norm(text):
     return ' '.join(re.sub(r'[^\w]+', ' ', str(text).casefold()).split())
 
-def _herken(code, text):
+def _herken(code, text, context=""):
     t = _norm(text)
     if code == 'H-K12-01':
         # Accepteert bijvoorbeeld 'Leerjaar 1 en 2 volgen uitsluitend
         # gezamenlijk klassenonderwijs; geen individuele keuzes'.
-        doelgroep = bool(re.search(r'\b(klas|klassen|leerjaar)\b', t)) and bool(re.search(r'\b1\b', t)) and bool(re.search(r'\b2\b', t))
+        scope = _norm(context)
+        doelgroep = bool(re.search(r'\b(klas|klassen|leerjaar)\b', scope)) and bool(re.search(r'\b1\b', scope)) and bool(re.search(r'\b2\b', scope))
         samen = any(x in t for x in ('gezamenlijk', 'eigen vaste klas', 'eigen klas', 'vaste klassen', 'klassikaal', 'klassenonderwijs'))
         geen_keuze = any(x in t for x in ('geen individuele', 'zonder individuele', 'geen vakkeuze', 'geen keuze', 'geen individuele vakken'))
         return doelgroep and samen and geen_keuze
@@ -44,11 +45,14 @@ def lees_regels(data):
     duplicate = [k for k,n in Counter(ids).items() if n > 1]
     if duplicate:
         raise RegelregisterFout('Dubbele regelcodes: ' + ', '.join(duplicate))
-    rules = {str(r[idcol]).strip(): str(r[desc]).strip() for r in df.to_dict('records') if str(r[idcol]).strip()}
+    records = {str(r[idcol]).strip(): r for r in df.to_dict('records') if str(r[idcol]).strip()}
+    rules = {key: str(row[desc]).strip() for key,row in records.items()}
     for code in sorted(VERPLICHT):
         if code not in rules:
             raise RegelregisterFout('Harde regel ontbreekt: ' + code)
-        if not _herken(code, rules[code]):
+        row = records[code]
+        scope = ' '.join(str(row.get(c,'')) for c in ('Leerjaar','Categorie','Toepassing','Bereik','Doelgroep','Onderdeel'))
+        if not _herken(code, rules[code], scope):
             raise RegelregisterFout(f'{code}: regelinhoud niet herkend; handmatige controle nodig.')
     return rules
 

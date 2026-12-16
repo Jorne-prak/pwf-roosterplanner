@@ -1,82 +1,89 @@
-"""PWF 0.9: volledig en maatwerkrooster, met zachte hoofdvakvoorkeur."""
+"""JOEP | Rooster genereren via uitsluitend de geintegreerde engine.
+
+Vervangt de oude pagina op de ontwikkelbranch. Geen stille legacy fallback.
+"""
 import io
 import sys
 import time
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'modules'))
-from rooster_met_vaste_lessen_v09 import generate_met_vaste_lessen
-from maatwerk_v09 import genereer_maatwerk
-from stagecapaciteit_v09 import controleer_stagecapaciteit
-from lokaalregels_v09 import controleer as controleer_lokalen
-from vaste_lesmomenten_v09 import voorbereiden
 
-st.title('PWF Roosterplanner | Rooster genereren')
-st.warning('Testversie. Gebruik uitsluitend fictieve gegevens.')
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from modules.engine import generate
+from modules.input_contract import validate
+
+st.title('JOEP | Rooster genereren')
+st.warning('Ontwikkelversie. Gebruik alleen fictieve gegevens. Export pas na volledige onafhankelijke controle.')
+
 if 'pwf_v08_excel_bytes' not in st.session_state:
     st.info('Upload eerst de centrale Excel bij Gegevens invoeren.')
     st.stop()
+
 try:
-    data = pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']), sheet_name=None,
-                         dtype=str, keep_default_na=False, engine='openpyxl')
-    for col in ('blokken', 'max_groep'):
-        data['Vakken'][col] = pd.to_numeric(data['Vakken'][col], errors='raise')
-    for name in ('VasteAVO', 'VasteBlokken'):
-        if not data[name].empty:
-            data[name]['blok'] = pd.to_numeric(data[name]['blok'], errors='raise')
-    stage_errors, _ = controleer_stagecapaciteit(data)
-    _, local_errors = controleer_lokalen(data)
-    _, fixed_errors = voorbereiden(data)
-    errors = list(dict.fromkeys(stage_errors + local_errors + fixed_errors))
+    data = pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']),
+                         sheet_name=None, dtype=str, keep_default_na=False, engine='openpyxl')
+    errors = validate(data)
 except Exception as exc:
-    st.error(f'Invoerfout: {exc}')
+    st.error(f'Invoer kon niet worden gelezen: {type(exc).__name__}: {exc}')
     st.stop()
 if errors:
-    st.error('Harde invoerregels zijn ongeldig.')
+    st.error('Invoer afgekeurd. Geen rooster berekend.')
     st.dataframe(pd.DataFrame({'Probleem': errors}), hide_index=True)
     st.stop()
-st.success('Harde invoerregels akkoord.')
+
+st.success('Invoercontract akkoord.')
 a, b = st.columns(2)
 strict = a.button('Genereer volledig rooster', type='primary', use_container_width=True)
 partial = b.button('Genereer maatwerkrooster', use_container_width=True)
+
 if strict or partial:
-    for key in ('pwf_v08_resultaat', 'pwf_v09_puzzelpunten', 'pwf_v09_check_data', 'pwf_v09_mode'):
+    # Old results must not be mistaken for a result from the new engine.
+    for key in ('pwf_v08_resultaat', 'pwf_v09_puzzelpunten', 'pwf_v09_check_data',
+                'pwf_v09_mode', 'pwf_v08_berekeningstijd', 'joep_v010_engine_resultaat',
+                'joep_rooster_gecontroleerd', 'joep_export_vrijgegeven'):
         st.session_state.pop(key, None)
-    with st.spinner('Rooster berekenen...'):
-        start = time.perf_counter()
-        try:
-            if strict:
-                result, problems = generate_met_vaste_lessen(data, seconds=30)
-                puzzles = pd.DataFrame(columns=['Leerling', 'Vak', 'Probleem', 'Mogelijk alternatief', 'Status', 'Prioriteit'])
-                check_data = data
-            else:
-                response = genereer_maatwerk(data, seconds=15, max_pogingen=30)
-                if len(response) == 4:
-                    result, puzzles, problems, check_data = response
-                else:
-                    raise ValueError('Maatwerkmodule retourneert geen vier waarden. Controleer maatwerk_v09.py.')
-        except Exception as exc:
-            result, puzzles, problems, check_data = None, None, [str(exc)], None
-        elapsed = time.perf_counter() - start
-    if result is None:
-        st.error('Geen geldig rooster gevonden.')
-        for message in problems: st.write('- ' + str(message))
+    start = time.perf_counter()
+    try:
+        result, problems = generate(data, seconds=30, maatwerk=bool(partial))
+    except Exception as exc:
+        result, problems = None, [f'{type(exc).__name__}: {exc}']
+    elapsed = time.perf_counter() - start
+    if result is None or problems:
+        st.error('De geintegreerde engine heeft geen geldig rooster opgeleverd.')
+        for message in problems or ['Onbekende berekeningsfout']:
+            st.write('- ' + str(message))
+    elif not isinstance(result, dict) or not {'Status', 'Rooster', 'Puzzelpunten', 'BronRooster'}.issubset(result):
+        st.error('De engine gaf een onverwachte resultaatstructuur terug. Geen rooster vrijgegeven.')
     else:
-        st.session_state['pwf_v08_resultaat'] = result
-        st.session_state['pwf_v09_puzzelpunten'] = puzzles
-        st.session_state['pwf_v09_check_data'] = check_data
-        st.session_state['pwf_v09_mode'] = 'Maatwerk' if partial else 'Volledig'
-        st.session_state['pwf_v08_berekeningstijd'] = elapsed
-if 'pwf_v08_resultaat' in st.session_state:
-    result = st.session_state['pwf_v08_resultaat']
-    puzzles = st.session_state['pwf_v09_puzzelpunten']
-    st.metric('Roosterregels', len(result))
+        rows = pd.DataFrame(result['Rooster'])
+        source_rows = pd.DataFrame(result['BronRooster'])
+        puzzles = pd.DataFrame(result['Puzzelpunten'])
+        status = str(result['Status']).strip()
+        if rows.empty or source_rows.empty:
+            st.error('Het rooster is leeg. Geen resultaat vrijgegeven.')
+        elif (status == 'Volledig' and not puzzles.empty) or (status == 'Gedeeltelijk' and puzzles.empty):
+            st.error('Roosterstatus en puzzelpunten zijn tegenstrijdig. Geen resultaat vrijgegeven.')
+        elif status not in ('Volledig', 'Gedeeltelijk'):
+            st.error('Onbekende roosterstatus. Geen resultaat vrijgegeven.')
+        else:
+            st.session_state['joep_v010_engine_resultaat'] = result
+            st.session_state['pwf_v08_berekeningstijd'] = elapsed
+            st.session_state['joep_rooster_gecontroleerd'] = False
+            st.session_state['joep_export_vrijgegeven'] = False
+            st.success('Conceptrooster berekend; onafhankelijke eindcontrole nog vereist.')
+
+if 'joep_v010_engine_resultaat' in st.session_state:
+    result = st.session_state['joep_v010_engine_resultaat']
+    roster = pd.DataFrame(result['Rooster'])
+    puzzles = pd.DataFrame(result['Puzzelpunten'])
+    st.metric('Roosterregels', len(roster))
     st.metric('Open puzzelpunten', len(puzzles))
-    if len(puzzles):
-        st.warning('Gedeeltelijk rooster: er zijn nog open puzzelpunten.')
+    st.info('Dit rooster is nog niet vrijgegeven voor de bestaande Excel-export.')
+    if not puzzles.empty:
+        st.warning('Gedeeltelijk rooster: open puzzelpunten.')
         st.dataframe(puzzles, hide_index=True, use_container_width=True)
-    else:
-        st.success('Geen puzzelpunten geregistreerd.')
     with st.expander('Roosterregels'):
-        st.dataframe(result, hide_index=True, use_container_width=True)
+        st.dataframe(roster, hide_index=True, use_container_width=True)

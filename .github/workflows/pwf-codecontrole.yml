@@ -2,7 +2,9 @@ name: PWF Codecontrole
 
 on:
   push:
+    branches: [v0.9-opschoning]
   pull_request:
+    branches: [v0.9-opschoning]
   workflow_dispatch:
 
 permissions:
@@ -12,17 +14,16 @@ jobs:
   syntaxcontrole:
     name: Python syntaxcontrole
     runs-on: ubuntu-latest
-
     steps:
       - name: Code ophalen
-        uses: actions/checkout@v4
-
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Python installeren
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-
-      - name: Python bestanden controleren
+      - name: Python bestanden controleren zonder uitvoering
         shell: bash
         run: |
           python - <<'PY'
@@ -30,38 +31,20 @@ jobs:
           from pathlib import Path
           import sys
 
-          excluded = {
-              '.git', '.venv', 'venv',
-              '__pycache__', 'node_modules'
-          }
-
-          files = sorted(
-              p for p in Path('.').rglob('*.py')
-              if not any(part in excluded for part in p.parts)
-          )
-
+          excluded = {'.git', '.venv', 'venv', '__pycache__', 'node_modules'}
+          files = sorted(p for p in Path('.').rglob('*.py') if not any(part in excluded for part in p.parts))
           errors = []
-
           for path in files:
               try:
-                  ast.parse(
-                      path.read_bytes(),
-                      filename=str(path)
-                  )
+                  ast.parse(path.read_bytes(), filename=str(path))
                   print(f'OK: {path}')
               except (SyntaxError, UnicodeError, ValueError) as exc:
                   errors.append((path, exc))
                   print(f'FOUT: {path}: {exc}', file=sys.stderr)
-
-          print(
-              f'Gecontroleerd: {len(files)} '
-              f'Python-bestanden; fouten: {len(errors)}'
-          )
-
+          print(f'Gecontroleerd: {len(files)} Python-bestanden; fouten: {len(errors)}')
           if not files:
-              print('Geen Python-bestanden gevonden.')
+              print('FOUT: Geen Python-bestanden gevonden.', file=sys.stderr)
               sys.exit(1)
-
           if errors:
               sys.exit(1)
           PY

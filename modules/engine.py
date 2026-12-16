@@ -1,4 +1,4 @@
-"""PWF 0.10B: one CP-SAT entrypoint for canonical inputs.
+"""PWF 0.10D: one CP-SAT entrypoint for canonical inputs.
 
 Limited first integration: strict validation; indiv. lessons, shared class lessons,
 fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail closed.
@@ -6,7 +6,7 @@ fixed moments, stage, rooms, teachers, capacities. Unsupported hard rules fail c
 from collections import defaultdict
 from .input_contract import DAYS,validate,parts,text,positive,demand_total
 
-IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01'}
+IMPLEMENTED={'H-DAG-01','H-CONFLICT-01','H-LOKAAL-01','H-STAGE-01','H-K12-01','H-VAK-01','H-ORGB-01','H-VAST-01','H-CAP-01','H-AVO3-01','H-GROEPSSTAGE-01','H-PRAKTIJK-01'}
 
 def generate(data,seconds=30):
  errors=validate(data)
@@ -16,7 +16,8 @@ def generate(data,seconds=30):
  if unknown:return None,['Nog niet geïmplementeerde harde regels: '+', '.join(sorted(unknown))]
  # Explicit fail-closed for school constraints not represented by this first contract.
  if 'Stagecapaciteit' in data and not data['Stagecapaciteit'].empty:return None,['Stagecapaciteit moet eerst expliciet worden gemodelleerd']
- if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty:return None,['Praktijkgroepen moeten eerst expliciet worden gemodelleerd']
+ if 'Hoofdvakken' in data and not data['Hoofdvakken'].empty:return None,['Hoofdvakken: twee blokken en voorkeur voor aaneengesloten plaatsing nog niet geïmplementeerd']
+
  try:from ortools.sat.python import cp_model
  except ImportError:return None,['OR-Tools is niet geïnstalleerd in deze omgeving']
  people={text(r['leerling']):r for r in data['Leerlingen'].to_dict('records')}
@@ -54,11 +55,36 @@ def generate(data,seconds=30):
    if (group,day) not in caps:return None,[f'Groepsstage {group}/{day}: capaciteit ontbreekt']
    if len(members)>caps[group,day]:return None,[f'Groepsstage {group}/{day}: {len(members)} leerlingen, capaciteit {caps[group,day]}']
 
+ # Explicit practice groups: one shared event per block, with confirmed membership.
+ # These requests replace matching individual demand blocks, never add duplicate lessons.
+ practice=[];consumed=defaultdict(int);practice_ids=set()
+ if 'Praktijkgroepen' in data and not data['Praktijkgroepen'].empty:
+  required={'groep','vak','leerlingen','aantal_blokken'}
+  if not required.issubset(data['Praktijkgroepen'].columns):
+   return None,['Praktijkgroepen mist: '+', '.join(sorted(required-set(data['Praktijkgroepen'].columns)))]
+  for j,r in enumerate(data['Praktijkgroepen'].to_dict('records'),2):
+   group=text(r['groep']);vak=text(r['vak']);members=parts(r['leerlingen']);count=positive(r['aantal_blokken'])
+   if not group or group in practice_ids or vak not in subjects or not count or not members or len(set(members))!=len(members):
+    return None,[f'Praktijkgroepen rij {j}: ongeldige groep, vak, leden of lesduur']
+   practice_ids.add(group)
+   if not set(members).issubset(people):return None,[f'Praktijkgroepen rij {j}: onbekende leerlingcode']
+   if any(text(people[sid]['leerjaar']) not in ('3','4','5') for sid in members):
+    return None,[f'Praktijkgroepen rij {j}: alleen leerjaar 3, 4 en 5']
+   if len(members)>min(12,subjects[vak]):return None,[f'Praktijkgroepen rij {j}: capaciteit maximaal {min(12,subjects[vak])}']
+   for sid in members:consumed[sid,vak]+=count
+   for i in range(count):practice.append((f'PRAK:{group}:{vak}:{i}',vak,set(members),None))
+ demand=defaultdict(int)
+ for r in data['Lesbehoefte'].to_dict('records'):
+  demand[text(r['leerling']),text(r['vak'])]+=positive(r['aantal_blokken']) or 0
+ for key,count in consumed.items():
+  if count>demand[key]:return None,[f'Praktijkgroep vraagt {count} blokken voor {key}, maar lesbehoefte is {demand[key]}']
+ if len(demand)!=len(data['Lesbehoefte']):return None,['Dubbele leerling-vakregels: voeg blokken samen in een enkele rij Lesbehoefte']
  # Shared class lesson requests are one event for the full class.
- requests=[]
+ requests=list(practice)
  for r in data['Lesbehoefte'].to_dict('records'):
   sid=text(r['leerling']);vak=text(r['vak']);count=positive(r['aantal_blokken'])
-  for i in range(count):requests.append((f'{sid}:{vak}:{i}',vak,{sid},None))
+  for i in range(count-consumed[sid,vak]):requests.append((f'{sid}:{vak}:{i}',vak,{sid},None))
+  consumed[sid,vak]=0
  for r in data['Klassenlessen'].to_dict('records'):
   klass=text(r['klas']);vak=text(r['vak']);count=positive(r['aantal_blokken'])
   if not classes[klass]:return None,[f'Klassenlessen: onbekende/lege klas {klass}']
@@ -77,6 +103,7 @@ def generate(data,seconds=30):
   for b in range(start,start+length):
    fixed.append((f'FIX:{j}:{b}',vak,set(classes[klass]),(day,b,text(r['docent']),text(r['lokaal']))))
  requests.extend(fixed)
+ if len({r[0] for r in requests})!=len(requests):return None,['Dubbele lesverzoeken: combineer dubbele rijen in Lesbehoefte']
  model=cp_model.CpModel();options={};student_use=defaultdict(list);teacher_use=defaultdict(list);room_use=defaultdict(list)
  for rid,vak,members,forced in requests:
   candidates=[]

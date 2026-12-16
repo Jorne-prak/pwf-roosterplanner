@@ -8,6 +8,7 @@ if module_path not in sys.path:sys.path.insert(0,module_path)
 from pwf_regelcontrole_v09 import validate
 from pwf_vakkeuzes_v09 import lees_vakbehoefte,InvoerFout
 from pwf_rooster_engine_v09 import generate
+from pwf_notities_v09 import extract_notes
 st.title('Geïntegreerde rooster-engine 0.9 | TEST')
 st.warning('Experimentele testpagina. Geen rooster vrijgegeven zonder volledige harde-regelcontrole.')
 file=st.file_uploader('Centrale Excel-invoer met regelregister en vakkeuzes',type=['xlsx'],key='pwf_integrated_v09')
@@ -15,6 +16,12 @@ seconds=st.number_input('Rekentijd (seconden)',5,120,30,5)
 if file:
  try:
   data=pd.read_excel(io.BytesIO(file.getvalue()),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
+  notes,note_warnings=extract_notes(data)
+  if len(notes):
+   st.info(f'{len(notes)} notities voor de menselijke roostermaker. Deze sturen OR-Tools niet aan.')
+   with st.expander('Notities bekijken'):
+    st.dataframe(notes,hide_index=True,use_container_width=True)
+  for msg in note_warnings:st.warning(msg)
   people,needs=lees_vakbehoefte(data)
   st.metric('Leerlingen',len(people));st.metric('Lesblokverzoeken',sum(needs.values()))
   if 'OorspronkelijkeVakkeuzes' in data and sum(needs.values())!=528:

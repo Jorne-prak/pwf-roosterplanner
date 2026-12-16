@@ -3,7 +3,7 @@
 This module does not modify the existing workbook or authorize export.
 """
 import pandas as pd
-from joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
+from .joep_export_bridge_v010 import ExportBlokkade, normaliseer_engine_resultaat
 
 REQUIRED = ('Leerling','Vak','Probleem','Mogelijk alternatief','Status','Prioriteit')
 

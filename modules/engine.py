@@ -224,7 +224,12 @@ def generate(data,seconds=30):
  if any(n>1 for n in occupancy.values()):return None,['Roostercontrole afgekeurd: leerling heeft overlappende lessen']
  # Validate teacher and room uniqueness independently from the solver.
  for resource in ('Docent','Lokaal'):
-  busy=Counter((r[resource],r['Dag'],r['Blok']) for r in rows if r[resource])
-  if any(n>1 for n in busy.values()):return None,[f'Roostercontrole afgekeurd: dubbel geboekte {resource.lower()}']
+  # A shared lesson produces one output row per pupil but occupies the
+  # teacher/room only ONCE. Different request IDs are real double bookings.
+  busy=defaultdict(set)
+  for r in rows:
+   if r[resource]:busy[(r[resource],r['Dag'],r['Blok'])].add(r['Verzoek'])
+  if any(len(requests)>1 for requests in busy.values()):
+   return None,[f'Roostercontrole afgekeurd: dubbel geboekte {resource.lower()}']
 
  return rows,[]

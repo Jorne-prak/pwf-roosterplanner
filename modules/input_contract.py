@@ -43,6 +43,23 @@ def validate(data):
   elif text(people[sid]['leerjaar']) in ('1','2'):errors.append(f'{sid}: leerjaar 1/2 heeft geen individuele vakkeuzes')
   if vak not in subjects:errors.append(f'Lesbehoefte: onbekend vak {vak}')
   if not positive(row['aantal_blokken']):errors.append(f'{sid}/{vak}: ongeldig aantal blokken')
+ # Check the independent hoofdvak field against explicit demand.
+   # A single hoofdvak requires exactly two blocks; Horeca also needs HACCP.
+ from collections import Counter
+ requested=Counter()
+ for row in data['Lesbehoefte'].to_dict('records'):
+    sid=text(row['leerling']);vak=text(row['vak']);n=positive(row['aantal_blokken'])
+    if n:requested[sid,vak]+=n
+ for pupil in pupils:
+    sid=text(pupil['leerling']);vak=text(pupil.get('hoofdvak'))
+    if not vak:continue
+    if vak not in subjects:
+     errors.append(f'{sid}: onbekend hoofdvak {vak}')
+     continue
+    count=requested[sid,vak]
+    if count!=2:errors.append(f'{sid}: hoofdvak {vak} vereist 2 lesblokken. Gevonden: {count}.')
+    if vak.casefold()=='horeca' and requested[sid,'HACCP']<1:
+     errors.append(f'{sid}: hoofdvak Horeca vereist minimaal 1 HACCP-lesblok. Gevonden: {requested[sid,"HACCP"]}.')
  for row in data['Klassenlessen'].to_dict('records'):
   if text(row['vak']) not in subjects or not positive(row['aantal_blokken']):errors.append('Klassenlessen: ongeldig vak of aantal blokken')
  for row in data['Stage'].to_dict('records'):

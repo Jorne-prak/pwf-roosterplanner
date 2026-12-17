@@ -14,11 +14,11 @@ def _naar_export(rows):
  for row in rows:
   request=str(row['Verzoek'])
   if request.startswith('STAGE:'):kind='Stage'
-  elif request.startswith('PRAK:'):kind='Praktijkgroep'
+  elif request.startswith('PRAK:') or row.get('Groep'):kind='Praktijkgroep'
   elif request.startswith('KLAS:'):kind='Klasles'
   elif request.startswith('FIX:'):kind='Vaste les'
   else:kind='Flexibel'
-  group=request if kind in ('Praktijkgroep','Klasles','Vaste les') else ''
+  group=row.get('Groep') or (request if kind in ('Praktijkgroep','Klasles','Vaste les') else '')
   result.append({'leerling':row['Leerling'],'klas':row['Klas'],'dag':row['Dag'],
                  'blok':row['Blok'],'vak':row['Vak'],'docent':row['Docent'],
                  'lokaal':row['Lokaal'],'type':kind,'groep':group,'verzoek':request})
@@ -169,6 +169,52 @@ def generate(data,seconds=30,maatwerk=False):
   optional={rid for rid,vak,members,forced in requests if len(members)==1 and not forced
             and not rid.startswith(('FIX:','KLAS:','PRAK:')) and vak.upper() not in ('ORGB','HACCP')
             and (next(iter(members)),vak) not in hoofd_keys}
+ # Dynamic shared practice lessons: a single teacher/room event can serve
+ # several individual choice requests, without losing individual request IDs.
+ groupable={'Techniek','Groen'}
+ protected=set(hoofd)
+ grouped=defaultdict(list)
+ ordinary=[]
+ for rid,vak,members,forced in requests:
+  sid=next(iter(members)) if len(members)==1 else None
+  if (vak in groupable and sid and not forced and (sid,vak) not in protected
+      and text(people[sid]['leerjaar']) in ('3','4','5')
+      and not rid.startswith(('PRAK:','FIX:','KLAS:'))):
+   grouped[vak].append((rid,sid))
+  else:ordinary.append((rid,vak,members,forced))
+ requests=ordinary
+ group_assignments=defaultdict(list);group_events={};group_memberships={}
+ for vak,items in grouped.items():
+  capacity=min(12,subjects[vak])
+  for day in DAYS:
+   for b in (1,2,3):
+    for teacher,profile in teachers.items():
+     if vak not in parts(profile['vakken']) or f'{day}{b}' not in parts(profile['beschikbaar']):continue
+     for room in sorted(allowed[vak]):
+      event_id=f'AUTOPRAK:{vak}:{day}{b}:{teacher}:{room}'
+      event=model.NewBoolVar(event_id)
+      group_events[event_id]=(event,day,b,teacher,room,vak)
+      teacher_use[teacher,day,b].append(event)
+      room_use[room,day,b].append(event)
+      members=[]
+      for rid,sid in items:
+       if (sid,day) in stage:continue
+       member=model.NewBoolVar(f'{event_id}:{rid}')
+       model.Add(member<=event)
+       group_assignments[rid].append((member,event_id,day,b,teacher,room,sid,vak))
+       group_memberships[event_id,rid]=member
+       student_use[sid,day,b].append(member)
+       members.append(member)
+      if members:
+       model.Add(sum(members)<=capacity*event)
+       model.Add(event<=sum(members))
+      else:model.Add(event==0)
+  for rid,sid in items:
+   choices=[x[0] for x in group_assignments[rid]]
+   if maatwerk:
+    model.Add(sum(choices)<=1)
+    placed.extend(choices)
+   else:model.Add(sum(choices)==1)
  for rid,vak,members,forced in requests:
   candidates=[]
   for day in DAYS:
@@ -271,6 +317,17 @@ def generate(data,seconds=30,maatwerk=False):
    if solver.Value(v):
     for sid in sorted(members):rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),'Dag':day,'Blok':b,'Vak':vak,'Docent':teacher,'Lokaal':room,'Verzoek':rid})
     break
+ # Expand each selected group membership to the original individual request.
+ # Resource uniqueness is checked using the common shared event ID.
+ shared_request_events={}
+ for rid,choices in group_assignments.items():
+  for v,event_id,day,b,teacher,room,sid,vak in choices:
+   if solver.Value(v):
+    rows.append({'Leerling':sid,'Klas':text(people[sid]['klas']),
+                 'Dag':day,'Blok':b,'Vak':vak,'Docent':teacher,
+                 'Lokaal':room,'Verzoek':rid,'Groep':event_id})
+    shared_request_events[rid]=event_id
+    break
  # All requests were mandatory; any missing event is a hard error.
  # Stage entries are not solver requests; include them separately in the output.
  for group,day,members in groupstage:
@@ -282,13 +339,14 @@ def generate(data,seconds=30,maatwerk=False):
  # Shared class and practice requests generate several rows but one event.
  from collections import Counter
  expected=Counter((rid,sid) for rid,vak,members,forced in requests for sid in members)
+ expected.update((rid,sid) for items in grouped.values() for rid,sid in items)
  actual=Counter((r['Verzoek'],r['Leerling']) for r in rows if not str(r['Verzoek']).startswith('STAGE:'))
  missing_optional=expected-actual
  if maatwerk:
   required=Counter((rid,sid) for rid,vak,members,forced in requests if rid not in optional for sid in members)
   if required-actual:return None,['Verplichte lessen ontbreken: geen gedeeltelijk rooster vrijgegeven']
   if actual-expected:return None,['Onverwachte roosterregels: geen gedeeltelijk rooster vrijgegeven']
-  missing_optional=Counter({key:n for key,n in missing_optional.items() if key[0] in optional})
+  missing_optional=Counter({key:n for key,n in missing_optional.items() if key[0] in optional or key[0] in group_assignments})
  if expected!=actual and not maatwerk:
   missing=expected-actual;extra=actual-expected
   details=[]
@@ -304,12 +362,13 @@ def generate(data,seconds=30,maatwerk=False):
   # teacher/room only ONCE. Different request IDs are real double bookings.
   busy=defaultdict(set)
   for r in rows:
-   if r[resource]:busy[(r[resource],r['Dag'],r['Blok'])].add(r['Verzoek'])
+   if r[resource]:busy[(r[resource],r['Dag'],r['Blok'])].add(r.get('Groep') or r['Verzoek'])
   if any(len(requests)>1 for requests in busy.values()):
    return None,[f'Roostercontrole afgekeurd: dubbel geboekte {resource.lower()}']
 
  if maatwerk:
   lookup={rid:(vak,members) for rid,vak,members,forced in requests}
+  lookup.update({rid:(vak,{sid}) for vak,items in grouped.items() for rid,sid in items})
   puzzles=[{'Leerling':sid,'Vak':lookup[rid][0],'Aantal_blokken':n,'Verzoek':rid,
             'Reden':'Niet geplaatst binnen beschikbare docenten, lokalen en tijdsloten'}
            for (rid,sid),n in sorted(missing_optional.items())]

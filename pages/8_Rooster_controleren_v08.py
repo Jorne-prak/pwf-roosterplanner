@@ -21,8 +21,23 @@ try:
  required={'leerling','klas','dag','blok','vak','docent','lokaal','type','groep','verzoek'}
  if roster.empty or not required.issubset(roster.columns):
   raise ValueError('Nieuwe roosteruitvoer is leeg of mist verplichte velden')
+ # Independently compare the declared hoofdvak with actual scheduled blocks.
+ from collections import Counter
+ head_errors=[]
+ counts=Counter((str(r['leerling']).strip(),str(r['vak']).strip())
+                for r in roster.to_dict('records'))
+ for pupil in data['Leerlingen'].to_dict('records'):
+  sid=str(pupil['leerling']).strip();vak=str(pupil.get('hoofdvak','')).strip()
+  if not vak:continue
+  placed=counts[sid,vak]
+  if placed!=2:head_errors.append({'Controle':'Hoofdvakblokken','Leerling':sid,
+        'Vak':vak,'Probleem':f'Vereist 2 lesblokken; geplaatst {placed}'})
+  if vak.casefold()=='horeca' and counts[sid,'HACCP']<1:
+   head_errors.append({'Controle':'HACCP','Leerling':sid,'Vak':'HACCP',
+        'Probleem':'Hoofdvak Horeca vereist minimaal 1 geplaatst HACCP-blok'})
  issues=audit_extra(roster,data)
  if not isinstance(issues,pd.DataFrame):raise ValueError('Controle leverde geen foutentabel op')
+ if head_errors:issues=pd.concat([issues,pd.DataFrame(head_errors)],ignore_index=True)
  puzzles=pd.DataFrame(result.get('Puzzelpunten',[]))
  status=result.get('Status')
  if status not in ('Volledig','Gedeeltelijk'):raise ValueError('Onbekende roosterstatus')

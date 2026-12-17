@@ -38,8 +38,18 @@ def audit_extra(rooster, data):
         days=stage.get(str(r.leerling),set())
         if len(days)!=2 or not days<=DAGEN:meld('Groepsstage',r.leerling,'','','Klas 3 moet precies twee geldige stagedagen hebben')
         for day in days:
-            stages=rows[(rows['leerling'].astype(str)==str(r.leerling))&(rows['dag'].astype(str)==day)&rows['type'].astype(str).eq('Stage')]
-            if sorted(stages['blok'].dropna().astype(int).tolist())!=[1,2,3]:meld('Stageblokken',r.leerling,day,'','Verwacht stage in blok 1, 2 en 3')
+            # In JOEP stage is a full-day block, not three explicit roster rows.
+            # Any school lesson on a stage day is a hard conflict.
+            dayrows=rows[(rows['leerling'].astype(str)==str(r.leerling)) &
+                         (rows['dag'].astype(str)==day)]
+            school=dayrows[~dayrows['type'].astype(str).eq('Stage')]
+            if not school.empty:
+                meld('Les tijdens stage',r.leerling,day,'',
+                     f'{len(school)} schoolles(sen) op een verplichte stagedag')
+            explicit=dayrows[dayrows['type'].astype(str).eq('Stage')]
+            if not explicit.empty and sorted(explicit['blok'].dropna().astype(int).tolist())!=[1,2,3]:
+                meld('Onvolledige stageweergave',r.leerling,day,'',
+                     'Aanwezige stageregels moeten blok 1, 2 en 3 bevatten')
     if 'Lokaalregels' in data:
         valid={(str(r.vak),str(r.lokaal)) for r in data['Lokaalregels'].itertuples(index=False) if str(r.toegestaan).strip().lower()=='ja'}
         for i,r in rows.iterrows():

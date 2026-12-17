@@ -1,38 +1,45 @@
+"""JOEP control page for the integrated engine. No silent legacy fallback."""
 import io
 import sys
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'modules'))
-from hoofdvak_controle_v09 import audit, aandachtspunten
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'modules'))
 from roostercontrole_uitgebreid_v09 import audit_extra
 
-st.title('PWF | Rooster controleren')
-if 'pwf_v08_resultaat' not in st.session_state or 'pwf_v08_excel_bytes' not in st.session_state:
-    st.info('Upload eerst fictieve invoer en genereer een rooster.')
-    st.stop()
+st.title('JOEP | Rooster controleren')
+st.session_state['joep_rooster_gecontroleerd']=False
+st.session_state['joep_export_vrijgegeven']=False
+result=st.session_state.get('joep_v010_engine_resultaat')
+raw=st.session_state.get('pwf_v08_excel_bytes')
+if not isinstance(result,dict) or raw is None:
+ st.info('Upload eerst de centrale Excel en genereer een rooster met de nieuwe engine.')
+ st.stop()
 try:
-    data = pd.read_excel(io.BytesIO(st.session_state['pwf_v08_excel_bytes']), sheet_name=None,
-                         dtype=str, keep_default_na=False, engine='openpyxl')
-    for col in ('blokken', 'max_groep'):
-        data['Vakken'][col] = pd.to_numeric(data['Vakken'][col], errors='raise')
-    result = st.session_state['pwf_v08_resultaat']
-    check_data = st.session_state.get('pwf_v09_check_data', data)
-    issues = pd.concat([audit(result.copy(), check_data), audit_extra(result.copy(), check_data)],
-                       ignore_index=True).drop_duplicates()
-    notes = aandachtspunten(result, data)
+ data=pd.read_excel(io.BytesIO(raw),sheet_name=None,dtype=str,keep_default_na=False,engine='openpyxl')
+ roster=pd.DataFrame(result.get('Rooster',[]))
+ required={'leerling','klas','dag','blok','vak','docent','lokaal','type','groep','verzoek'}
+ if roster.empty or not required.issubset(roster.columns):
+  raise ValueError('Nieuwe roosteruitvoer is leeg of mist verplichte velden')
+ issues=audit_extra(roster,data)
+ if not isinstance(issues,pd.DataFrame):raise ValueError('Controle leverde geen foutentabel op')
+ puzzles=pd.DataFrame(result.get('Puzzelpunten',[]))
+ status=result.get('Status')
+ if status not in ('Volledig','Gedeeltelijk'):raise ValueError('Onbekende roosterstatus')
+ if (status=='Volledig' and not puzzles.empty) or (status=='Gedeeltelijk' and puzzles.empty):
+  raise ValueError('Roosterstatus en puzzelpunten spreken elkaar tegen')
 except Exception as exc:
-    st.error(f'Roostercontrole mislukt: {exc}')
-    st.stop()
-if issues.empty:
-    st.success('Geen harde roosterconflicten gevonden.')
+ st.error(f'Onafhankelijke controle kon niet worden afgerond: {exc}')
+ st.stop()
+if not issues.empty:
+ st.error(f'{len(issues)} roosterconflicten gevonden.')
+ st.dataframe(issues,hide_index=True,use_container_width=True)
 else:
-    st.error(f'{len(issues)} roosterconflicten gevonden.')
-    st.dataframe(issues, hide_index=True, use_container_width=True)
-if not notes.empty:
-    st.warning('Hoofdvak in twee losse blokken: toegestaan, maar aandachtspunt.')
-    st.dataframe(notes, hide_index=True, use_container_width=True)
-puzzles = st.session_state.get('pwf_v09_puzzelpunten', pd.DataFrame())
-if len(puzzles):
-    st.warning(f'{len(puzzles)} open puzzelpunten. Het rooster is onvolledig.')
-    st.dataframe(puzzles, hide_index=True, use_container_width=True)
+ st.success('Geen overtredingen gevonden in de uitgevoerde uitgebreide controles.')
+if not puzzles.empty:
+ st.warning(f'{len(puzzles)} puzzelpunten; conceptrooster is onvolledig.')
+ st.dataframe(puzzles,hide_index=True,use_container_width=True)
+st.warning('Nog geen definitieve vrijgave: volledige lesblokboekhouding, hoofdvakcontrole en stageverificatie zijn niet bewezen in deze koppeling.')
+st.session_state['joep_rooster_gecontroleerd']=issues.empty
+# Deliberately do not release Excel export without ALL independent checks.
+st.session_state['joep_export_vrijgegeven']=False

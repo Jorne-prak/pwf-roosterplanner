@@ -49,7 +49,7 @@ def maak_rooster_excel(rooster,leerlingen,template_bytes):
         for (vak,docent,lokaal,groep),members in lessons.items():
             classes={klass for _,klass in members}
             label=f'{vak}\n{docent} | {lokaal}'
-            if not groep and len(classes)==1 and next(iter(classes)) in KLASSEN:
+            if len(classes)==1 and next(iter(classes)) in KLASSEN and (not groep or next(iter(classes)).startswith('3')):
                 klass=next(iter(classes))
                 by_class[klass].append(label)
             else:
